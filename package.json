@@ -1,0 +1,39 @@
+{
+  "name": "dsh-evmscan",
+  "version": "1.5.1",
+  "license": "MIT",
+  "description": "EVMScan · 只读查询 EVM 地址、交易和已验证合约",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "dsh": ">=0.3.0-rc.3 <0.4.0"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "docs/images/workbench.png",
+    "docs/images/nft.png"
+  ],
+  "scripts": {
+    "test": "node --test test.mjs",
+    "package": "node pack.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "slots"
+      ]
+    }
+  }
+}
