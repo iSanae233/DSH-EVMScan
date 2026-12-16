@@ -985,15 +985,6 @@ window.__ModuleLoader__.load({
             ),
           ),
           h(
-            'div',
-            { style: { ...row, fontSize: 13, opacity: 0.8 } },
-            L('只读查询', 'Read only'),
-            '·',
-            testnet ? L('测试网', 'Testnet') : L('主网', 'Mainnet'),
-            '·',
-            catalog?.keyed ? 'Etherscan API' : 'Etherscan Keyless',
-          ),
-          h(
             'form',
             { onSubmit: submit, onChange: () => show([]), style: { ...box, display: 'grid', gap: 12 } },
             h(
@@ -1277,11 +1268,7 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { style: { ...row, justifyContent: 'space-between' } },
-              h(
-                'small',
-                null,
-                L('仅输入公开数据。请勿粘贴私钥。', 'Public data only. Never paste private keys.'),
-              ),
+              h('small', { style: { opacity: 0.8 } }, L('请勿输入私钥', 'Never enter private keys')),
               busy
                 ? h(
                     'button',
@@ -1297,6 +1284,21 @@ window.__ModuleLoader__.load({
                     },
                     L('查询 →', 'Explore →'),
                   ),
+            ),
+          ),
+          h(
+            'details',
+            { style: { fontSize: 13, lineHeight: 1.6 } },
+            h('summary', { style: { cursor: 'pointer', opacity: 0.8 } }, L('查询说明', 'Query details')),
+            h(
+              'div',
+              { style: { marginTop: 6 } },
+              L('只读查询', 'Read only'),
+              catalog && (catalog.keyed ? ' · Etherscan API' : ' · Etherscan Keyless'),
+            ),
+            L(
+              '地址或交易哈希会发送至 Etherscan、Blockscout 或公共 RPC。同名代币请核对合约地址。',
+              'Queries send addresses or transaction hashes to Etherscan, Blockscout or a public RPC. Verify the contract address when tokens share a symbol.',
             ),
           ),
           error
@@ -1348,14 +1350,6 @@ window.__ModuleLoader__.load({
                   }),
                   !transferKinds.includes(v.kind) && h(Chart, { v, en }),
                 ),
-          ),
-          h(
-            'small',
-            { style: { opacity: 0.7 } },
-            L(
-              '查询会向 Etherscan、Blockscout 或对应网络的公共 RPC 发送公开目标。代币符号可能重复，请核对合约。',
-              'Queries share public targets with Etherscan, Blockscout or a public RPC for the selected network. Verify token contracts, not just symbols.',
-            ),
           ),
         ),
       )
@@ -1572,10 +1566,12 @@ window.__ModuleLoader__.load({
                 viewBox: '0 0 24 24',
                 fill: 'none',
                 stroke: 'currentColor',
-                strokeWidth: 1.7,
+                strokeWidth: 2,
+                strokeLinecap: 'round',
                 'aria-hidden': true,
               },
-              h('path', { d: 'M12 2 3 7v10l9 5 9-5V7L12 2ZM3 7l9 5 9-5M12 12v10' }),
+              h('circle', { cx: 10.5, cy: 10.5, r: 8 }),
+              h('path', { d: 'M16.2 16.2 22 22M7 13v-2m3.5 2V9m3.5 4V7' }),
             ),
           ),
         )

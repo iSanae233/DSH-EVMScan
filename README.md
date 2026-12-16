@@ -30,7 +30,7 @@ The Latest link selects the current stable release for a fresh install. DSH does
 
 1. [Download the latest installer](https://github.com/iSanae233/DSH-EVMScan/releases/latest/download/dsh-evmscan.tgz) · [SHA-256](https://github.com/iSanae233/DSH-EVMScan/releases/latest/download/dsh-evmscan.tgz.sha256)
 2. Keep the `.tgz` intact in a folder DSH can read. You do not need npm to install a prebuilt package.
-3. In DSH, open **Plugins → Installed → Add plugin**. Enter the absolute path to the `.tgz`, install it, and enable the plugin. Open **DSH EVMScan** in the sidebar.
+3. In DSH, open **Plugins → Installed → Add plugin**. Enter the absolute path to the `.tgz`, install it, and enable the plugin. In the sidebar, look for **DSH EVMScan** beside the magnifying glass with three bars.
 
 <details>
 <summary>Build from source instead</summary>
@@ -84,6 +84,8 @@ Filter by direction or search for a token ID such as `#1946`. Expand a row to co
 
 ## Data and privacy
 
+Expand **Query details** below the search form to see where queries go and which Etherscan mode is active. **Etherscan Keyless** uses the default service. **Etherscan API** means DSH has loaded your key.
+
 - **Use public addresses and transaction hashes only.** Never enter a private key or recovery phrase. EVMScan cannot sign or broadcast transactions.
 - Queries send identifiers to Etherscan, Blockscout, or public RPC providers. If an Etherscan balance lookup fails, supported networks may retry through PublicNode. Chat queries and results may remain in DSH history and model context.
 - If you hit a rate limit, wait or open the block explorer. A failed lookup does not mean a zero balance. To use your own quota, set `EVMSCAN_ETHERSCAN_KEY` in the DSH host environment and restart DSH. Keep the key out of chat.
@@ -92,7 +94,7 @@ Filter by direction or search for a token ID such as `#1946`. Expand a row to co
 
 ## License and credits
 
-EVMScan is distributed under the [MIT license](LICENSE). Icons come from [Web3Icons](https://github.com/0xa3k5/web3icons) (`@web3icons/core` 4.0.62) and the ethereum-lists manifests for [BitTorrent Chain](https://github.com/ethereum-lists/chains/blob/master/_data/icons/bttc.json) and [MemeCore](https://github.com/ethereum-lists/chains/blob/master/_data/icons/memecore.json). Third-party marks belong to their respective owners.
+EVMScan is distributed under the [MIT license](LICENSE). Network and token icons come from [Web3Icons](https://github.com/0xa3k5/web3icons) (`@web3icons/core` 4.0.62) and the ethereum-lists manifests for [BitTorrent Chain](https://github.com/ethereum-lists/chains/blob/master/_data/icons/bttc.json) and [MemeCore](https://github.com/ethereum-lists/chains/blob/master/_data/icons/memecore.json). Third-party marks belong to their respective owners.
 
 <details>
 <summary>Web3Icons license</summary>

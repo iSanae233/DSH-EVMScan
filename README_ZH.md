@@ -30,7 +30,7 @@ dsh plugin add https://github.com/iSanae233/DSH-EVMScan/releases/latest/download
 
 1. [下载最新版安装包](https://github.com/iSanae233/DSH-EVMScan/releases/latest/download/dsh-evmscan.tgz) · [SHA-256 校验文件](https://github.com/iSanae233/DSH-EVMScan/releases/latest/download/dsh-evmscan.tgz.sha256)
 2. 将 `.tgz` 保存在 DSH 能长期读取的目录，无需解压，也无需安装 npm。
-3. 在 DSH 打开 **插件 → 已安装 → 添加插件**，填入 `.tgz` 的绝对路径，点击 **安装 → 立即启用**。从左侧栏打开 **DSH EVMScan**。
+3. 在 DSH 打开 **插件 → 已安装 → 添加插件**，填入 `.tgz` 的绝对路径，点击 **安装 → 立即启用**。在左侧栏找到带柱状图的放大镜图标，点击 **DSH EVMScan**。
 
 <details>
 <summary>从源码构建安装包</summary>
@@ -84,6 +84,8 @@ npm run package
 
 ## 数据与隐私
 
+展开查询框下方的 **查询说明**，可以查看数据会发送到哪些服务，以及当前的 Etherscan 模式。**Etherscan Keyless** 表示使用默认免密钥服务，**Etherscan API** 表示 DSH 已读取你配置的密钥。
+
 - **只输入公开地址和交易哈希。** 请勿输入私钥或助记词。EVMScan 无法签名或广播交易。
 - 查询会将地址、交易哈希等参数发送给 Etherscan、Blockscout 或公共 RPC。Etherscan 原生币余额查询失败时，部分网络会通过 PublicNode 重试。对话中的查询和结果可能保留在 DSH 历史及模型上下文中。
 - 遇到限流时，可以稍后重试或打开区块浏览器核对。查询失败不代表余额为零。如需使用自己的额度，在 DSH 宿主环境中设置 `EVMSCAN_ETHERSCAN_KEY` 并重启 DSH。请勿将密钥粘贴到对话中。
@@ -92,4 +94,4 @@ npm run package
 
 ## 许可证与致谢
 
-项目采用 [MIT 许可证](LICENSE)。图标来自 [Web3Icons](https://github.com/0xa3k5/web3icons)（`@web3icons/core` 4.0.62）及 ethereum-lists 的 [BitTorrent Chain](https://github.com/ethereum-lists/chains/blob/master/_data/icons/bttc.json) 和 [MemeCore](https://github.com/ethereum-lists/chains/blob/master/_data/icons/memecore.json) 清单。第三方品牌标识的权利归各自权利人所有。详见 [Web3Icons 许可声明](README.md#license-and-credits)。
+项目采用 [MIT 许可证](LICENSE)。网络和币种图标来自 [Web3Icons](https://github.com/0xa3k5/web3icons)（`@web3icons/core` 4.0.62）及 ethereum-lists 的 [BitTorrent Chain](https://github.com/ethereum-lists/chains/blob/master/_data/icons/bttc.json) 和 [MemeCore](https://github.com/ethereum-lists/chains/blob/master/_data/icons/memecore.json) 清单。第三方品牌标识的权利归各自权利人所有。详见 [Web3Icons 许可声明](README.md#license-and-credits)。
