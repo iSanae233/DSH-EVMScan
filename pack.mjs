@@ -24,6 +24,8 @@ const files = [
   'index.js',
   'client.js',
   'cordis.patch.yml',
+  'docs/images/workbench-en.png',
+  'docs/images/nft-en.png',
   'docs/images/workbench.png',
   'docs/images/nft.png',
 ]

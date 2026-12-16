@@ -6,9 +6,9 @@
 
 EVMScan is a read-only blockchain explorer for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness). Check a balance in the sidebar or ask a question in chat about a transaction, token, or NFT. You can start without a wallet or an Etherscan API key.
 
-![EVMScan sidebar with Ethereum selected and the coin picker open on USDC](docs/images/workbench.png)
+![EVMScan sidebar with Ethereum selected and the coin picker open on USDC](docs/images/workbench-en.png)
 
-*The screenshots show the plugin rendered in Chinese with public sample data, outside the DSH window.*
+*The screenshots show the plugin rendered in English with public sample data, outside the DSH window.*
 
 EVMScan follows the DSH interface language by default. Open the language menu and choose **English**, **中文**, or **Follow DSH**. The sidebar and chat cards share this local preference. Other DSH languages fall back to English.
 
@@ -78,7 +78,7 @@ Search **30 mainnets and 25 testnets** by name or chain ID. Available queries de
 
 **ERC-20** shows a token amount. **ERC-721** identifies an individual NFT by contract and token ID. **ERC-1155** also shows how many units of that ID moved.
 
-![ERC-721 transfer cards showing incoming NFTs, a burn, token IDs, and contracts](docs/images/nft.png)
+![ERC-721 transfer cards showing incoming NFTs, a burn, token IDs, and contracts](docs/images/nft-en.png)
 
 Filter by direction or search for a token ID such as `#1946`. Expand a row to copy full addresses or open the transaction in the block explorer. Filters apply only to the loaded records. Transfer history alone cannot establish current ownership.
 

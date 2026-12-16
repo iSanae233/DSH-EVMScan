@@ -11,7 +11,7 @@ npm test
 npm run package
 ```
 
-[打包脚本](pack.mjs) 使用 npm 生成安装包，并逐项核对压缩包中的文件与源码。安装包包含中英文插件元数据（`locale/*.json`）、`package.json`、`README.md`、`README_ZH.md`、`docs/guide.zh.md`、`index.js`、`client.js`、`cordis.patch.yml`、`LICENSE` 和 README 引用的两张 PNG 截图。测试、开发文档及工作流只随源码分发。
+[打包脚本](pack.mjs) 使用 npm 生成安装包，并逐项核对压缩包中的文件与源码。安装包包含中英文插件元数据（`locale/*.json`）、`package.json`、`README.md`、`README_ZH.md`、`docs/guide.zh.md`、`index.js`、`client.js`、`cordis.patch.yml`、`LICENSE` 和 英文和中文 README 各自引用的两张 PNG 截图。测试、开发文档及工作流只随源码分发。
 
 在 macOS 上可从项目根目录校验产物。
 
