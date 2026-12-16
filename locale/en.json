@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH EVMScan",
+    "description": "Explore EVM balances, transactions, NFT transfers and verified contracts in read-only mode."
+  }
+}

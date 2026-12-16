@@ -76,7 +76,7 @@ test('client registers exact tool key and refuses foreign links', () => {
   const window = {
     __ModuleLoader__: {
       load({ factory }) {
-        factory(() => ({ createElement: (type) => type })).apply({
+        factory(() => ({ createElement: (type) => type, useSyncExternalStore: (_, read) => read() })).apply({
           slots: {
             inject: (key, fn) => fn(),
             register: (slot, component) => {
@@ -124,7 +124,7 @@ test('all configured chains route RPC, native units, links and client cards cons
   const window = {
     __ModuleLoader__: {
       load({ factory }) {
-        factory(() => ({ createElement: (type) => type })).apply({
+        factory(() => ({ createElement: (type) => type, useSyncExternalStore: (_, read) => read() })).apply({
           slots: {
             inject: (_, fn) => fn(),
             register: (slot, component) => {
@@ -388,6 +388,7 @@ test('sidebar filters networks and resets the token when switching chains', () =
     states = []
   let cursor = 0
   const react = {
+    useSyncExternalStore: (_, snapshot) => snapshot(),
     createElement: (tag, props, ...children) => ({ tag, props, children }),
     useState(initial) {
       const key = cursor++
@@ -399,10 +400,16 @@ test('sidebar filters networks and resets the token when switching chains', () =
         },
       ]
     },
-    useRef: () => ({}),
+    useRef: () => ({ current: { focus() {} } }),
     useEffect: () => {},
   }
+  const root = { lang: 'zh-CN' }
   const window = {
+    localStorage: {
+      setItem(key, value) { this[key] = value },
+      removeItem(key) { delete this[key] },
+      getItem(key) { return this[key] },
+    },
     __ModuleLoader__: {
       load({ factory }) {
         factory(() => react).apply({
@@ -419,7 +426,7 @@ test('sidebar filters networks and resets the token when switching chains', () =
   runInNewContext(readFileSync(new URL('client.js', import.meta.url), 'utf8'), {
     window,
     URL,
-    document: { documentElement: { lang: 'zh' } },
+    document: { documentElement: root },
   })
   function render() {
     cursor = 0
@@ -450,6 +457,26 @@ test('sidebar filters networks and resets the token when switching chains', () =
   const field = (label) => render().find((n) => n.props?.['aria-label'] === label)
   const change = (label, value) => field(label).props.onChange({ target: { value } })
   const chains = () => buttons().filter((n) => / · \d+$/.test(n.props['aria-label']))
+  const loading = () => slots['tool.call.toolview']({ phase: 'loading' }).children[0]
+  assert.equal(field('界面语言 · 跟随 DSH').props['aria-expanded'], false)
+  assert.equal(button('English'), undefined)
+  root.lang = 'en-US'
+  assert.ok(button('Coin balance'))
+  assert.match(loading(), /Loading/)
+  press('Language · Follow DSH')
+  assert.equal(button('Follow DSH').props['aria-pressed'], true)
+  press('中文')
+  assert.equal(field('界面语言 · 中文').props['aria-expanded'], false)
+  assert.equal(window.localStorage['dsh-evmscan.language'], 'zh')
+  assert.match(loading(), /正在查询/)
+  root.lang = 'zh-Hans'
+  press('界面语言 · 中文')
+  press('English')
+  assert.ok(button('Coin balance'))
+  press('Language · English')
+  press('Follow DSH')
+  assert.equal(window.localStorage['dsh-evmscan.language'], undefined)
+  assert.ok(button('币种查询'))
   assert.equal(chains().length, 7)
   press('全部 (30)')
   assert.equal(chains().length, 30)
@@ -481,9 +508,9 @@ test('sidebar filters networks and resets the token when switching chains', () =
   press('自定义 ERC-20')
   change('ERC-20 合约地址', address)
   assert.equal(field('ERC-20 合约地址').props.disabled, false)
-  states[8] = true
+  states[7] = true
   assert.equal(field('ERC-20 合约地址').props.disabled, true)
-  states[8] = false
+  states[7] = false
   press('全部 (25)')
   assert.equal(chains().length, 25)
   assert.ok(
@@ -519,6 +546,7 @@ test('transfer cards preserve IDs and filter promotions without dropping the und
     states = [],
     copied
   const react = {
+    useSyncExternalStore: (_, snapshot) => snapshot(),
     createElement: (tag, props, ...children) => ({ tag, props, children }),
     useState(value) {
       const i = cursor++
@@ -659,4 +687,13 @@ test('hourly quota returns 429 without retrying or exposing upstream content', a
   assert.equal(fetch.mock.callCount(), 1)
   assert.equal(res.statusCode, 429)
   assert.deepEqual(res.body, { error: 429 })
+})
+
+test('DSH can resolve the localized plugin display names', () => {
+  for (const lang of ['en', 'zh']) {
+    const file = import.meta.resolve('dsh-evmscan/locale/' + lang + '.json')
+    const { meta } = JSON.parse(readFileSync(new URL(file), 'utf8'))
+    assert.equal(meta.title, 'DSH EVMScan')
+    assert.ok(meta.description)
+  }
 })

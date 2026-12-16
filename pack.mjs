@@ -15,7 +15,11 @@ const archive = 'dist/' + filename
 const tar = (...args) => execFileSync('tar', [...args], { maxBuffer: 8 * 1024 * 1024 })
 const files = [
   'LICENSE',
+  'locale/en.json',
+  'locale/zh.json',
   'README.md',
+  'README_ZH.md',
+  'docs/guide.zh.md',
   'package.json',
   'index.js',
   'client.js',

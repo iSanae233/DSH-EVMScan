@@ -59,7 +59,7 @@ window.__ModuleLoader__.load({
       4663: 'robin.etherscan.io',
       5042: 'arc.etherscan.io',
     }
-    const { useState, useEffect, useRef } = require('react')
+    const { useState, useEffect, useRef, useSyncExternalStore } = require('react')
     const modes = {
       address: ['地址概览', 'Address'],
       balance: ['币种查询', 'Coin balance'],
@@ -111,6 +111,13 @@ window.__ModuleLoader__.load({
       暂无回执: 'Receipt unavailable',
       待确认: 'Pending',
       未知: 'Unknown',
+    }
+    function fieldValue(key, value, en) {
+      if (!en) return value
+      if (key === '接收方' && value === '创建合约') return 'Contract creation'
+      if (key === '合约' && value === '未命名') return 'Unnamed'
+      if (key === '部分数据缺失') return 'Some data is unavailable. Try again later.'
+      return ['状态', '源码', '还有更多', '最近普通交易'].includes(key) ? translate(value, en) : value
     }
     function translate(text, en) {
       return en && typeof text === 'string'
@@ -634,10 +641,50 @@ window.__ModuleLoader__.load({
       97: 'bsc 币安',
       11155111: 'ethereum eth 以太坊',
     }
+    const languageKey = 'dsh-evmscan.language'
+    let preference = 'auto'
+    try {
+      const saved = window.localStorage?.getItem(languageKey)
+      if (saved === 'en' || saved === 'zh') preference = saved
+    } catch {
+      // Storage may be disabled in the host.
+    }
+    const listeners = new Set()
+    const notify = () => listeners.forEach((update) => update())
+    let observer
+    function subscribe(update) {
+      if (!listeners.size) {
+        // DSH mirrors its active locale to the root lang attribute.
+        observer = new MutationObserver(notify)
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
+      }
+      listeners.add(update)
+      return () => {
+        listeners.delete(update)
+        if (!listeners.size) observer.disconnect()
+      }
+    }
+    function selectLanguage(value) {
+      preference = value
+      try {
+        if (value === 'auto') window.localStorage?.removeItem(languageKey)
+        else window.localStorage?.setItem(languageKey, value)
+      } catch {
+        // Keep the preference in memory for this session.
+      }
+      notify()
+    }
+    function languageSnapshot() {
+      if (preference !== 'auto') return preference
+      const lang = globalThis.document?.documentElement?.lang || globalThis.navigator?.language || 'zh'
+      return /^zh(?:[-_]|$)/i.test(lang) ? 'auto-zh' : 'auto-en'
+    }
+    function useLanguage() {
+      return useSyncExternalStore(subscribe, languageSnapshot, languageSnapshot)
+    }
     function Panel() {
-      const [en, language] = useState(
-        () => !String(document.documentElement.lang || navigator.language).startsWith('zh'),
-      )
+      const language = useLanguage()
+      const en = language.endsWith('en')
       const L = (cn, eng) => (en ? eng : cn)
       const [catalog, setCatalog] = useState(null),
         [kind, setKind] = useState('balance'),
@@ -654,6 +701,10 @@ window.__ModuleLoader__.load({
         [menu, openMenu] = useState(false),
         [coin, setCoin] = useState('native'),
         [coinOpen, openCoins] = useState(false)
+      const [languageOpen, openLanguage] = useState(false)
+      const trigger = useRef(null)
+      const selectedLanguage = language.startsWith('auto-') ? 'auto' : language
+      const labels = { auto: L('跟随 DSH', 'Follow DSH'), en: 'English', zh: '中文' }
       const active = useRef(null)
       useEffect(() => {
         const controller = new AbortController()
@@ -872,11 +923,65 @@ window.__ModuleLoader__.load({
           h(
             'header',
             { style: { ...row, justifyContent: 'space-between' } },
-            h('h1', { style: { fontSize: 25, fontWeight: 650 } }, 'EVMScan'),
+            h('h1', { style: { fontSize: 25, fontWeight: 650 } }, 'DSH EVMScan'),
             h(
-              'button',
-              { style: { ...input, cursor: 'pointer' }, onClick: () => language(!en) },
-              en ? '中文' : 'English',
+              'div',
+              {
+                style: { position: 'relative' },
+                onBlur: (e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget)) openLanguage(false)
+                },
+                onKeyDown: (e) => {
+                  if (languageOpen && e.key === 'Escape') {
+                    e.stopPropagation()
+                    openLanguage(false)
+                    trigger.current.focus()
+                  }
+                },
+              },
+              h(
+                'button',
+                {
+                  ref: trigger,
+                  style: { ...input, cursor: 'pointer' },
+                  'aria-label': L('界面语言', 'Language') + ' · ' + labels[selectedLanguage],
+                  'aria-expanded': languageOpen,
+                  onClick: () => openLanguage(!languageOpen),
+                },
+                labels[selectedLanguage],
+                h('span', { 'aria-hidden': true }, languageOpen ? '  ▴' : '  ▾'),
+              ),
+              languageOpen && h(
+                'div',
+                {
+                  style: {
+                    position: 'absolute', right: 0, top: 'calc(100% + 5px)', zIndex: 10,
+                    ...box, display: 'grid', minWidth: 158, padding: 4,
+                    background: 'Canvas', color: 'CanvasText', boxShadow: '0 6px 20px #0002',
+                  },
+                },
+                ...Object.entries(labels).map(([key, label]) => {
+                  const checked = key === selectedLanguage
+                  return h(
+                    'button',
+                    {
+                      key,
+                      'aria-pressed': checked,
+                      style: {
+                        ...input, ...row, justifyContent: 'space-between', cursor: 'pointer',
+                        border: 0, borderRadius: 7, background: checked ? '#15967e26' : 'transparent',
+                      },
+                      onClick: () => {
+                        selectLanguage(key)
+                        openLanguage(false)
+                        trigger.current.focus()
+                      },
+                    },
+                    label,
+                    checked && h('span', { 'aria-hidden': true }, '✓'),
+                  )
+                }),
+              ),
             ),
           ),
           h(
@@ -1239,7 +1344,6 @@ window.__ModuleLoader__.load({
                   { key: v.chainid, style: { display: 'grid', gap: 10 } },
                   h(Card, {
                     phase: 'result',
-                    en,
                     block: { meta: v, content: [{ type: 'text', text: JSON.stringify(v, null, 2) }] },
                   }),
                   !transferKinds.includes(v.kind) && h(Chart, { v, en }),
@@ -1256,13 +1360,10 @@ window.__ModuleLoader__.load({
         ),
       )
     }
-    function Card({
-      phase,
-      block,
-      en = globalThis.document?.documentElement?.lang?.startsWith('en') ?? false,
-    }) {
+    function Card({ phase, block }) {
+      const en = useLanguage().endsWith('en')
       if (phase !== 'result')
-        return h('span', { role: 'status' }, en ? 'EVMScan · Loading…' : 'EVMScan · 正在查询…')
+        return h('span', { role: 'status' }, en ? 'DSH EVMScan · Loading…' : 'DSH EVMScan · 正在查询…')
       const { network, chainid, target, fields, url, kind } = block.meta || {}
       const raw = block.content
         ?.filter((x) => x.type === 'text')
@@ -1288,7 +1389,7 @@ window.__ModuleLoader__.load({
         typeof target !== 'string' ||
         typeof network !== 'string'
       )
-        return h('pre', { style: { whiteSpace: 'pre-wrap' } }, raw || 'EVMScan · 暂无数据')
+        return h('pre', { style: { whiteSpace: 'pre-wrap' } }, raw || (en ? 'DSH EVMScan · No data' : 'DSH EVMScan · 暂无数据'))
       const v = block.meta
       const transfers =
         transferKinds.includes(kind) &&
@@ -1340,7 +1441,7 @@ window.__ModuleLoader__.load({
           : h(
               'div',
               null,
-              h('strong', null, 'EVMScan  /  ' + network + ' (#' + chainid + ') · ' + title),
+              h('strong', null, 'DSH EVMScan  /  ' + network + ' (#' + chainid + ') · ' + title),
               h(
                 'div',
                 null,
@@ -1356,7 +1457,11 @@ window.__ModuleLoader__.load({
                 .filter(([, v]) => typeof v === 'string')
                 .flatMap(([k, v]) => [
                   h('dt', { key: 'k' + k, style: { opacity: 0.75 } }, translate(k, en)),
-                  h('dd', { key: 'v' + k, style: { margin: 0, fontVariantNumeric: 'tabular-nums' } }, v),
+                  h(
+                    'dd',
+                    { key: 'v' + k, style: { margin: 0, fontVariantNumeric: 'tabular-nums' } },
+                    fieldValue(k, v, en),
+                  ),
                 ]),
             ),
         h(
@@ -1458,7 +1563,7 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'evmscan' }, Panel))
         ctx.slots.inject('sidebar.panellist', () =>
-          ctx.slots.register({ name: 'sidebar.panellist', id: 'evmscan', label: 'EVMScan', order: 38 }, () =>
+          ctx.slots.register({ name: 'sidebar.panellist', id: 'evmscan', label: 'DSH EVMScan', order: 38 }, () =>
             h(
               'svg',
               {

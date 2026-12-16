@@ -1,0 +1,83 @@
+# DSH EVMScan
+
+[English](README.md) · **简体中文**
+
+[![测试与打包](https://github.com/iSanae233/DSH-EVMScan/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/iSanae233/DSH-EVMScan/actions/workflows/ci.yml) · [MIT 许可证](LICENSE)
+
+EVMScan 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 的只读区块链浏览器插件。你可以在侧栏查余额，也可以在对话中让模型帮你看懂一笔交易、追踪代币或 NFT 的转账记录。无需连接钱包，默认无需 Etherscan API Key。
+
+![EVMScan 侧栏中已选 Ethereum，展开币种列表并选中 USDC](docs/images/workbench.png)
+
+*截图使用插件组件和公开样例数据独立渲染，省略了 DSH 外框。*
+
+默认跟随 DSH 界面语言。点击右上角的语言按钮，展开后可选 **跟随 DSH**、**English** 或 **中文**。侧栏和对话卡片共用本地偏好。DSH 使用其他语言时，插件显示英文。
+
+## 安装
+
+已在 macOS 上使用 DSH Desktop 0.3.0-rc.3 实测。插件声明的兼容范围为 `>=0.3.0-rc.3 <0.4.0`。
+
+1. 在 [GitHub Releases](https://github.com/iSanae233/DSH-EVMScan/releases/latest) 的 **Assets** 中下载 `dsh-evmscan-*.tgz`。可使用同页的 `SHA256SUMS` 核对安装包。
+2. 将 `.tgz` 保存在 DSH 能长期读取的目录，无需解压，也无需安装 npm。
+3. 在 DSH 打开 **插件 → 已安装 → 添加插件**，填入 `.tgz` 的绝对路径，点击 **安装 → 立即启用**。从左侧栏打开 **DSH EVMScan**。
+
+<details>
+<summary>从源码构建安装包</summary>
+
+准备 Node.js 24 或 26、npm 和 tar，在项目根目录运行以下命令。
+
+```sh
+npm test
+npm run package
+```
+
+构建完成后，`dist/` 目录中会生成安装包和 `SHA256SUMS`。按第 3 步安装其中的 `.tgz`。
+
+</details>
+
+## 第一次查询
+
+**在侧栏查余额**，依次选择 **币种查询 → 主网 → Ethereum**，粘贴下面的公开地址。点击已选网络旁的 **币种**，选择 **USDC**，再点击 **查询**。
+
+```text
+0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045
+```
+
+结果中可以看到余额、代币合约和区块号。想试试测试币，可以切换到 **测试网**，搜索 `84532`（Base Sepolia），再选一次 USDC。切换网络后，币种会重置为该网络的原生币。
+
+**在对话中查询**，可以在同一会话里依次发送下面两条消息。模型可调用 `evmscan_lookup` 获取链上数据。
+
+> 请用 EVMScan 查询 Ethereum 主网地址 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 的 USDC 余额，列出合约地址和区块号。
+
+> 再查一下这个地址在 Ethereum 上最近的 ERC-721 转账。哪些 NFT 转入了，哪些转出了？请附上合约地址和 Token ID。
+
+## 可以查什么
+
+按网络名称或 Chain ID 搜索 **30 个主网和 25 个测试网**。各网络可用的查询功能取决于数据服务的覆盖范围。
+
+| 想了解什么 | 怎么查 |
+| --- | --- |
+| 地址里有多少币？ | 在「币种查询」查看原生币，选择 USDT、USDC 等预设币种，或在支持的网络手动填写 ERC-20 合约。 |
+| 同一地址在不同链上各有多少余额？ | 用「多链对比」比较 2–4 条链的原生币余额。部分网络还可查看最近 64 个区块的余额趋势。 |
+| 这个地址最近有哪些活动？ | 用「地址概览」查看近期交易，或查询 ERC-20 持仓首页和各类转账记录。每种转账最多显示最近 10 条。 |
+| 交易成功了吗？ | 在「交易解析」粘贴交易哈希，查看执行状态、可解码的调用参数和执行费。 |
+| 合约是否已验证？ | 在「合约信息」查看验证状态与编译器信息，也可在对话中读取已验证的源码或 ABI。 |
+
+### 看懂转账记录
+
+**ERC-20** 看转了多少代币。**ERC-721** 用合约地址和 Token ID 区分每一件 NFT。**ERC-1155** 还会显示同一编号转了多少份。
+
+![ERC-721 转账卡片展示转入、销毁、Token ID 和合约地址](docs/images/nft.png)
+
+按收发方向筛选，或输入 `#1946` 搜索 NFT 编号。点击记录可以展开并复制完整地址，也可以跳转到区块浏览器核对交易。筛选只处理已加载的记录，仅凭转账历史无法确认当前所有权。
+
+## 数据与隐私
+
+- **只输入公开地址和交易哈希。** 请勿输入私钥或助记词。EVMScan 无法签名或广播交易。
+- 查询会将地址、交易哈希等参数发送给 Etherscan、Blockscout 或公共 RPC。Etherscan 原生币余额查询失败时，部分网络会通过 PublicNode 重试。对话中的查询和结果可能保留在 DSH 历史及模型上下文中。
+- 遇到限流时，可以稍后重试或打开区块浏览器核对。查询失败不代表余额为零。如需使用自己的额度，在 DSH 宿主环境中设置 `EVMSCAN_ETHERSCAN_KEY` 并重启 DSH。请勿将密钥粘贴到对话中。
+
+[使用指南与网络目录](docs/guide.zh.md) · [贡献指南](https://github.com/iSanae233/DSH-EVMScan/blob/main/CONTRIBUTING.md) · [更新记录](https://github.com/iSanae233/DSH-EVMScan/blob/main/CHANGELOG.md)
+
+## 许可证与致谢
+
+项目采用 [MIT 许可证](LICENSE)。图标来自 [Web3Icons](https://github.com/0xa3k5/web3icons)（`@web3icons/core` 4.0.62）及 ethereum-lists 的 [BitTorrent Chain](https://github.com/ethereum-lists/chains/blob/master/_data/icons/bttc.json) 和 [MemeCore](https://github.com/ethereum-lists/chains/blob/master/_data/icons/memecore.json) 清单。第三方品牌标识的权利归各自权利人所有。详见 [Web3Icons 许可声明](README.md#license-and-credits)。

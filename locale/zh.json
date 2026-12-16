@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH EVMScan",
+    "description": "只读查询 EVM 地址余额、交易、NFT 转账和已验证合约。"
+  }
+}

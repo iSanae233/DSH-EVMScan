@@ -1,12 +1,23 @@
 {
   "name": "dsh-evmscan",
-  "version": "1.5.1",
+  "version": "1.6.0",
+  "private": true,
   "license": "MIT",
-  "description": "EVMScan · 只读查询 EVM 地址、交易和已验证合约",
+  "description": "Read-only EVM explorer for DeepSeek Harness. Query balances, transfers, NFTs, transactions and verified contracts.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iSanae233/DSH-EVMScan.git"
+  },
+  "homepage": "https://github.com/iSanae233/DSH-EVMScan#readme",
+  "bugs": {
+    "url": "https://github.com/iSanae233/DSH-EVMScan/issues"
+  },
+  "keywords": ["deepseek-harness", "dsh", "evm", "etherscan", "ethereum", "nft"],
   "type": "module",
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
     "./client": "./client.js",
     "./package.json": "./package.json"
   },
@@ -14,6 +25,10 @@
     "dsh": ">=0.3.0-rc.3 <0.4.0"
   },
   "files": [
+    "locale/en.json",
+    "locale/zh.json",
+    "README_ZH.md",
+    "docs/guide.zh.md",
     "index.js",
     "client.js",
     "cordis.patch.yml",

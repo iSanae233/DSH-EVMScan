@@ -1,6 +1,6 @@
 # 开发与验证
 
-使用方法见 [README](README.md)，版本变化见 [更新记录](CHANGELOG.md)。当前桌面验证环境为 macOS 上的 DeepSeek Harness 0.3.0-rc.3。支持范围以 [package.json](package.json) 的 `engines.dsh` 为准，声明的范围不代表每个版本都已实测。
+使用方法见 [中文说明](README_ZH.md)，版本变化见 [更新记录](CHANGELOG.md)。当前桌面验证环境为 macOS 上的 DeepSeek Harness 0.3.0-rc.3。支持范围以 [package.json](package.json) 的 `engines.dsh` 为准，声明的范围不代表每个版本都已实测。
 
 ## 本地检查
 
@@ -11,7 +11,7 @@ npm test
 npm run package
 ```
 
-[打包脚本](pack.mjs) 使用 npm 生成安装包，并逐项核对压缩包中的文件与源码。安装包包含 `package.json`、`README.md`、`index.js`、`client.js`、`cordis.patch.yml`、`LICENSE` 和 README 引用的两张 PNG 截图。测试、开发文档及工作流只随源码分发。
+[打包脚本](pack.mjs) 使用 npm 生成安装包，并逐项核对压缩包中的文件与源码。安装包包含中英文插件元数据（`locale/*.json`）、`package.json`、`README.md`、`README_ZH.md`、`docs/guide.zh.md`、`index.js`、`client.js`、`cordis.patch.yml`、`LICENSE` 和 README 引用的两张 PNG 截图。测试、开发文档及工作流只随源码分发。
 
 在 macOS 上可从项目根目录校验产物。
 
@@ -43,7 +43,7 @@ npm run package
 
 | 变更 | 同步检查 |
 | --- | --- |
-| 新网络或预设 | [index.js](index.js) 的网络、预设和固定 RPC， [client.js](client.js) 的浏览器域名、图标、分组与别名，README 网络表 |
+| 新网络或预设 | [index.js](index.js) 的网络、预设和固定 RPC， [client.js](client.js) 的浏览器域名、图标、分组与别名，[使用指南中的网络表](docs/guide.zh.md#网络目录) |
 | 新查询类型 | 工具参数、侧栏入口、中英文标签、结果卡、数据来源、错误提示和示例 |
 | 安装包内容 | [package.json](package.json) 文件清单、[pack.mjs](pack.mjs) 归档检查、[工作流](.github/workflows/ci.yml) 上传路径 |
 | 修复或行为变化 | [test.mjs](test.mjs) 回归用例、[CHANGELOG.md](CHANGELOG.md) 及对应的用户说明 |
