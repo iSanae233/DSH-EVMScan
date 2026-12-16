@@ -4,7 +4,19 @@
 
 ## 安装与升级
 
-1. 从 [GitHub Releases](https://github.com/iSanae233/DSH-EVMScan/releases/latest) 下载 `dsh-evmscan-*.tgz`，保存在 DSH 可长期读取的目录。若拿到的是构建产物 ZIP，先解压取得 `.tgz`。源码 ZIP 需要先构建。
+### 安装最新版
+
+使用 DSH CLI 时，可直接从 GitHub 安装，无需手动下载安装包。
+
+```sh
+dsh plugin add https://github.com/iSanae233/DSH-EVMScan/releases/latest/download/dsh-evmscan.tgz
+```
+
+首次安装时，Latest 链接指向最新稳定版。DSH 不会自动更新已安装的 `.tgz`。升级时建议使用[最新发行页](https://github.com/iSanae233/DSH-EVMScan/releases/latest)中带新版本号的安装包，避免复用缓存。
+
+### DSH 桌面客户端
+
+1. [下载最新版安装包](https://github.com/iSanae233/DSH-EVMScan/releases/latest/download/dsh-evmscan.tgz) · [SHA-256 校验文件](https://github.com/iSanae233/DSH-EVMScan/releases/latest/download/dsh-evmscan.tgz.sha256)
 2. 在 DSH 打开 **插件 → 已安装 → 添加插件**，填写 `.tgz` 文件的绝对路径。
 3. 点击 **安装 → 立即启用**。从左侧打开 **DSH EVMScan**。默认使用免密钥服务，侧栏查询无需向模型发消息。
 

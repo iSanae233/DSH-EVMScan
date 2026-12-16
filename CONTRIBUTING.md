@@ -21,6 +21,10 @@ npm run package
 
 安装测试使用 `dist/` 中的 `.tgz`。归档包含 README，单独更新说明也会改变安装包的校验值。
 
+## GitHub Release 附件
+
+每次发布时保留带版本号的安装包和 `SHA256SUMS`。另将同一个安装包复制为 `dsh-evmscan.tgz`，生成对应的 `dsh-evmscan.tgz.sha256`，将四个文件一起上传。README 中的 Latest 链接依赖这两个固定文件名。发布后通过固定链接下载并核对校验值。
+
 ## macOS 隔离试用
 
 在项目根目录执行以下命令。临时配置仅作用于子 Shell，不会改写日常桌面配置。链接安装期间请保留源码目录。按 Ctrl+C 停止 Web 服务。
