@@ -2,6 +2,8 @@ name: Test and package EVMScan
 
 on:
   push:
+    branches: ['**']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -26,8 +28,33 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm test
 
+  frontend:
+    name: Frontend Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tests/frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install playwright install --with-deps --only-shell chromium
+      - run: npm test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: frontend-failures
+          path: tests/frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
   package:
-    needs: test
+    needs: [test, frontend]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -37,6 +64,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: Check release tag against package version
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          node -e "const v = require('./package.json').version; if (!/^\d+\.\d+\.\d+$/.test(v) || process.env.GITHUB_REF_NAME !== 'v' + v) process.exit(1)"
       - name: Build and verify installable tarball
         run: npm run package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -46,3 +77,27 @@ jobs:
             dist/*.tgz
             dist/SHA256SUMS
           if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish the verified package and Latest aliases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name dsh-evmscan
+          file="dsh-evmscan-${GITHUB_REF_NAME#v}.tgz"
+          sha256sum --check SHA256SUMS
+          cp "$file" dsh-evmscan.tgz
+          sha256sum dsh-evmscan.tgz > dsh-evmscan.tgz.sha256
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            --title "DSH EVMScan $GITHUB_REF_NAME" \
+            "$file" SHA256SUMS dsh-evmscan.tgz dsh-evmscan.tgz.sha256

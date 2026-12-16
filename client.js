@@ -112,7 +112,25 @@ window.__ModuleLoader__.load({
       待确认: 'Pending',
       未知: 'Unknown',
     }
+    // Group only the integer digits. Converting through Number would round token amounts.
+    function displayAmount(value) {
+      return value.replace(/^\d{4,80}(?=[. ]|$)/, (digits) => digits.replace(/\B(?=(\d{3})+$)/g, ','))
+    }
     function fieldValue(key, value, en) {
+      if (
+        [
+          '原生余额',
+          '余额',
+          '起始余额',
+          '最新余额',
+          '请求金额',
+          '执行费（不含额外费用）',
+          'Gas 用量',
+          '数量参数（原始单位）',
+        ].includes(key)
+      )
+        return displayAmount(value)
+      if (en && key === '调用选择器' && value === '无') return 'None'
       if (!en) return value
       if (key === '接收方' && value === '创建合约') return 'Contract creation'
       if (key === '合约' && value === '未命名') return 'Unnamed'
@@ -138,7 +156,10 @@ window.__ModuleLoader__.load({
         body: JSON.stringify(args),
         signal,
       })
-      if (!r.ok) throw Error(String(r.status))
+      if (!r.ok) {
+        if (r.status === 429 && (await r.json()).reason !== 'rate') throw Error('hourly')
+        throw Error(String(r.status))
+      }
       return r.json()
     }
     const short = (s) => s.slice(0, 8) + '…' + s.slice(-6)
@@ -156,12 +177,58 @@ window.__ModuleLoader__.load({
     const action = { ...input, background: '#176555', color: 'white', cursor: 'pointer', fontWeight: 600 }
     const transferKinds = ['transfers', 'erc721', 'erc1155']
     const compactId = (id) => (id.length > 16 ? id.slice(0, 6) + '…' + id.slice(-6) : id)
+    const smallButton = { ...input, fontSize: 12, padding: '5px 9px', cursor: 'pointer' }
+    function Copy({ value, en, field }) {
+      const [feedback, setFeedback] = useState('')
+      const label = en ? 'Copy' : '复制'
+      return h(
+        'button',
+        {
+          type: 'button',
+          style: smallButton,
+          'aria-label': field ? label + (en ? ' ' : '') + field : label + ' ' + value,
+          onClick: async () => {
+            try {
+              await navigator.clipboard.writeText(value)
+              setFeedback(value)
+            } catch {
+              setFeedback('!' + value)
+            }
+          },
+        },
+        feedback === value
+          ? en
+            ? 'Copied'
+            : '已复制'
+          : feedback === '!' + value
+            ? en
+              ? 'Copy manually'
+              : '请手动复制'
+            : label,
+      )
+    }
+    function localTime(time, en) {
+      if (typeof time === 'object' || !/^\d{1,11}$/.test(time) || Number(time) === 0)
+        return en ? 'Unknown time' : '时间未知'
+      const date = new Date(Number(time) * 1000)
+      return h(
+        'time',
+        { dateTime: date.toISOString(), title: date.toISOString() },
+        date.toLocaleString(en ? 'en-GB' : 'zh-CN', {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+        }),
+      )
+    }
     function TransferList({ v, en }) {
       const L = (zh, eng) => (en ? eng : zh)
       const [filter, setFilter] = useState('all')
       const [search, setSearch] = useState('')
       const [hide, setHide] = useState(false)
-      const [copied, setCopied] = useState('')
       const base = 'https://' + hosts[v.chainid]
       const target = v.target.toLowerCase()
       const nft = v.kind !== 'transfers'
@@ -173,7 +240,6 @@ window.__ModuleLoader__.load({
       }
       const zero = '0x' + '0'.repeat(40)
       const muted = { fontSize: 12, opacity: 0.76 }
-      const smallButton = { ...input, fontSize: 12, padding: '5px 9px', cursor: 'pointer' }
       const q = search.trim().toLowerCase()
       const items = v.details.map((t, i) => {
         const from = t.from.toLowerCase(),
@@ -220,7 +286,6 @@ window.__ModuleLoader__.load({
           text,
         )
       function field(label, value, path) {
-        const key = label + value
         return h(
           'div',
           { style: { ...row, gap: 8 } },
@@ -230,27 +295,7 @@ window.__ModuleLoader__.load({
             { style: { flex: '1 1 160px', minWidth: 0, overflowWrap: 'anywhere', userSelect: 'all' } },
             path ? link(path, value, value) : value,
           ),
-          h(
-            'button',
-            {
-              type: 'button',
-              style: smallButton,
-              'aria-label': L('复制', 'Copy ') + label,
-              onClick: async () => {
-                try {
-                  await navigator.clipboard.writeText(value)
-                  setCopied(key)
-                } catch {
-                  setCopied('!' + key)
-                }
-              },
-            },
-            copied === key
-              ? L('已复制', 'Copied')
-              : copied === '!' + key
-                ? L('请手动复制', 'Copy manually')
-                : L('复制', 'Copy'),
-          ),
+          h(Copy, { value, en, field: label }),
         )
       }
       return h(
@@ -348,24 +393,11 @@ window.__ModuleLoader__.load({
                 ? L('同一地址', 'Same address')
                 : short(other)
           const tone = dir === 'in' ? '#159775' : dir === 'out' ? '#d97735' : '#8175d9'
-          const date =
-            typeof t.timeStamp !== 'object' && /^\d{1,11}$/.test(t.timeStamp) && Number(t.timeStamp) > 0
-              ? new Date(Number(t.timeStamp) * 1000)
-              : null
-          const stamp = date
-            ? date.toLocaleString(en ? 'en-GB' : 'zh-CN', {
-                year: 'numeric',
-                month: '2-digit',
-                day: '2-digit',
-                hour: '2-digit',
-                minute: '2-digit',
-                hourCycle: 'h23',
-              })
-            : L('时间未知', 'Unknown time')
+          const stamp = localTime(t.timeStamp, en)
           const symbol = promo
             ? L('疑似推广', 'Possible promotion')
             : t.symbol.trim() || L('未命名资产', 'Unnamed asset')
-          const amount = t.amount ?? t.raw + L(' 原始单位', ' raw')
+          const amount = displayAmount(t.amount ?? t.raw + L(' 原始单位', ' raw'))
           return h(
             'details',
             { key: t.hash + ':' + i, style: { borderTop: '1px solid #8884' } },
@@ -464,7 +496,7 @@ window.__ModuleLoader__.load({
                     dir === 'self' ? '' : dir === 'in' ? L('来自 ', 'From ') : L('发往 ', 'To '),
                     peer,
                   ),
-                  h('span', { style: muted, title: date?.toISOString() }, stamp),
+                  h('span', { style: muted }, stamp),
                 ),
               ),
               h(
@@ -512,7 +544,8 @@ window.__ModuleLoader__.load({
     }
 
     function Chart({ v, en }) {
-      if (!Array.isArray(v.details) || !v.details.length) return null
+      if (!Array.isArray(v.details)) return null
+      if (!v.details.length) return h('small', { role: 'status' }, en ? 'No records found.' : '未查到记录。')
       if (v.kind === 'trend') {
         const data = v.details.map((d) => BigInt(d.wei))
         const low = data.reduce((a, b) => (a < b ? a : b)),
@@ -536,7 +569,7 @@ window.__ModuleLoader__.load({
               'div',
               { key: d.block, style: { ...row, justifyContent: 'space-between' } },
               '#' + d.block,
-              h('code', null, d.balance),
+              h('code', null, displayAmount(d.balance)),
             ),
           ),
         )
@@ -561,7 +594,8 @@ window.__ModuleLoader__.load({
                 },
                 short(d.contract),
               ),
-              d.amount ?? d.raw + ' raw',
+              h(Copy, { value: d.contract, en }),
+              displayAmount(d.amount ?? d.raw + (en ? ' raw' : ' 原始单位')),
             ),
           ),
         )
@@ -590,10 +624,16 @@ window.__ModuleLoader__.load({
           return h(
             'div',
             { key: i, style: { ...row, borderTop: '1px solid #8883', padding: '10px 0' } },
+            h('small', { style: { opacity: 0.75 } }, localTime(t.timeStamp, en)),
             node(t.from),
             '→',
             node(t.to),
-            h('span', { style: { marginLeft: 'auto' } }, t.attemptedValue, t.failed ? ' ×' : ''),
+            h(
+              'span',
+              { style: { marginLeft: 'auto' } },
+              displayAmount(t.attemptedValue),
+              t.failed ? ' ×' : '',
+            ),
             h(
               'a',
               {
@@ -605,6 +645,7 @@ window.__ModuleLoader__.load({
               },
               '↗',
             ),
+            h(Copy, { value: t.hash, en }),
           )
         }),
       )
@@ -682,6 +723,33 @@ window.__ModuleLoader__.load({
     function useLanguage() {
       return useSyncExternalStore(subscribe, languageSnapshot, languageSnapshot)
     }
+    const prefsKey = 'dsh-evmscan.preferences'
+    const publicAddress = (v) => typeof v === 'string' && /^0x[\da-f]{40}$/i.test(v)
+    function readPrefs() {
+      let p
+      try {
+        p = JSON.parse(window.localStorage.getItem(prefsKey))
+      } catch {}
+      return {
+        favorites: Array.isArray(p?.favorites)
+          ? p.favorites.filter(
+              (f) => publicAddress(f?.address) && typeof f.note === 'string' && f.note.length <= 40,
+            )
+          : [],
+        history: p?.history === true,
+        recent:
+          p?.history === true && Array.isArray(p.recent) ? p.recent.filter(publicAddress).slice(0, 10) : [],
+        pins: Array.isArray(p?.pins)
+          ? p.pins.filter((n) => typeof n === 'string' && Object.hasOwn(hosts, n))
+          : [],
+        defaults: Object.fromEntries(
+          Object.entries(p?.defaults ?? {}).filter(
+            ([n, symbol]) =>
+              Object.hasOwn(hosts, n) && typeof symbol === 'string' && /^[A-Z0-9]+$/.test(symbol),
+          ),
+        ),
+      }
+    }
     function Panel() {
       const language = useLanguage()
       const en = language.endsWith('en')
@@ -699,17 +767,56 @@ window.__ModuleLoader__.load({
         [search, setSearch] = useState(''),
         [expanded, expand] = useState(false),
         [menu, openMenu] = useState(false),
-        [coin, setCoin] = useState('native'),
+        [choice, setCoin] = useState(null),
         [coinOpen, openCoins] = useState(false)
       const [languageOpen, openLanguage] = useState(false)
+      const [prefs, setPrefs] = useState(readPrefs)
+      const [bookOpen, openBook] = useState(false)
+      const [note, setNote] = useState('')
+      const [storageError, storageFailed] = useState(false)
+      const [reload, setReload] = useState(0)
       const trigger = useRef(null)
+      const bookTrigger = useRef(null)
+      function save(changes) {
+        const current = storageError ? prefs : readPrefs()
+        const next = { ...current, ...(typeof changes === 'function' ? changes(current) : changes) }
+        if (!next.history) next.recent = []
+        setPrefs(next)
+        try {
+          window.localStorage.setItem(prefsKey, JSON.stringify(next))
+          storageFailed(false)
+        } catch {
+          storageFailed(true)
+        }
+      }
+      const same = (a, b) => a.toLowerCase() === b.toLowerCase()
+      const favorite = prefs.favorites.find((f) => same(f.address, target))
+      function editTarget(address) {
+        setTarget(address)
+        setNote(prefs.favorites.find((f) => same(f.address, address))?.note ?? '')
+        show([])
+      }
+      useEffect(() => {
+        function refresh(e) {
+          if (e.key === prefsKey || e.key === null) setPrefs(readPrefs())
+        }
+        window.addEventListener('storage', refresh)
+        return () => window.removeEventListener('storage', refresh)
+      }, [])
+      function defaultCoin(n) {
+        const key = prefs.defaults[n]
+        return Object.hasOwn(catalog?.coins?.[n] ?? {}, key) ? key : 'native'
+      }
       const selectedLanguage = language.startsWith('auto-') ? 'auto' : language
       const labels = { auto: L('跟随 DSH', 'Follow DSH'), en: 'English', zh: '中文' }
       const active = useRef(null)
       useEffect(() => {
         const controller = new AbortController()
         request({ kind: 'networks' }, controller.signal)
-          .then(setCatalog)
+          .then((data) => {
+            if (controller.signal.aborted) return
+            setCatalog(data)
+          })
           .catch(() => {
             if (!controller.signal.aborted) warn(true)
           })
@@ -717,7 +824,7 @@ window.__ModuleLoader__.load({
           controller.abort()
           active.current?.abort()
         }
-      }, [])
+      }, [reload])
       const networks = catalog?.networks ?? {}
       const pick = kind === 'holdings' ? catalog?.scouts : kind === 'trend' ? catalog?.rpc : null
       const compare = kind === 'compare'
@@ -726,7 +833,8 @@ window.__ModuleLoader__.load({
       )
       const query = search.trim().toLowerCase()
       const selected = compare ? ids : [id]
-      const popular = testnet ? testCommon : common
+      const pins = prefs.pins.filter((n) => list.includes(n))
+      const popular = [...new Set([...pins, ...(testnet ? testCommon : common)])]
       const visible = query
         ? list.filter((n) =>
             /^\d+$/.test(query)
@@ -734,9 +842,9 @@ window.__ModuleLoader__.load({
               : (networks[n][0] + ' ' + (aliases[n] ?? '')).toLowerCase().includes(query),
           )
         : expanded
-          ? list
+          ? [...new Set([...pins, ...list])]
           : [...new Set([...popular, ...selected])].filter((n) => list.includes(n))
-      const current = id
+      const coin = choice ?? defaultCoin(id)
       const presets = catalog?.coins?.[id] ?? {}
       const endpoint = catalog?.testTokenRpc?.[id]
       const options = [
@@ -808,7 +916,7 @@ window.__ModuleLoader__.load({
         setTestnet(nextTest)
         setId(first)
         setIds(nextTest ? testCommon.slice(0, 2) : common.slice(0, 3))
-        setCoin('native')
+        setCoin(catalog ? defaultCoin(first) : null)
         setToken('')
         show([])
       }
@@ -819,7 +927,7 @@ window.__ModuleLoader__.load({
         else {
           expand(!popular.includes(n))
           setId(n)
-          setCoin('native')
+          setCoin(defaultCoin(n))
           setToken('')
         }
         setSearch('')
@@ -859,16 +967,35 @@ window.__ModuleLoader__.load({
           color && pressed && h('span', { 'aria-hidden': true, style: { marginLeft: 'auto' } }, '✓'),
         )
       }
-      async function submit(e) {
+      const retryMessages = {
+        400: L('请检查地址、交易哈希或查询参数。', 'Check the address, transaction hash or parameters.'),
+        hourly: L(
+          'Etherscan 本小时查询额度已用完，请稍后重试。',
+          'Etherscan hourly quota reached. Try again later.',
+        ),
+        429: L('请求过于频繁，请稍后重试。', 'Rate limit reached. Try again later.'),
+        504: L('查询超时，请重试。', 'Request timed out. Try again.'),
+        422: L('当前网络不支持此查询。', 'Query unavailable on this network.'),
+        404: L('未找到交易，请核对网络和哈希。', 'Transaction not found. Check the network and hash.'),
+      }
+      async function submit(e, retryChain) {
         e.preventDefault()
         if (busy || !catalog || !valid || query) return
         const controller = new AbortController()
         active.current = controller
         pending(true)
-        show([])
+        if (kind === 'balance') setCoin(coin)
+        openBook(false)
+        if (!retryChain) show([])
+        function report(result) {
+          show((old) =>
+            retryChain ? old.map((v) => (v.chainid === retryChain ? result : v)) : [...old, result],
+          )
+        }
         warn(false)
         try {
-          for (const chainid of compare ? ids : [current]) {
+          let recorded = false
+          for (const chainid of retryChain ? [retryChain] : compare ? ids : [id]) {
             if (controller.signal.aborted) break
             const args = {
               kind: compare ? 'balance' : kind === 'balance' && coin === 'custom' ? 'token' : kind,
@@ -878,29 +1005,89 @@ window.__ModuleLoader__.load({
             }
             try {
               const value = await request(args, controller.signal)
-              if (!controller.signal.aborted) show((old) => [...old, value])
+              if (controller.signal.aborted) break
+              if (!recorded && prefs.history && kind !== 'tx' && publicAddress(target)) {
+                save(({ recent }) => ({
+                  recent: [target, ...recent.filter((a) => !same(a, target))].slice(0, 10),
+                }))
+                recorded = true
+              }
+              report(value)
             } catch (err) {
               if (!controller.signal.aborted)
-                show((old) => [
-                  ...old,
-                  { error: true, hourly: err.message === '429', network: networks[chainid][0], chainid },
-                ])
+                report({ error: true, reason: err.message, network: networks[chainid][0], chainid })
             }
           }
         } finally {
           pending(false)
         }
       }
+      function closeBook() {
+        openBook(false)
+        bookTrigger.current.focus()
+      }
+      function saveFavorite() {
+        save(({ favorites }) => ({
+          favorites: [
+            { address: target, note: note.trim() },
+            ...favorites.filter((f) => !same(f.address, target)),
+          ],
+        }))
+      }
+      function addressRow(address, label, saved) {
+        return h(
+          'div',
+          { key: (saved ? 'f' : 'r') + address, style: { ...row, flexWrap: 'nowrap', minWidth: 0 } },
+          h(
+            'button',
+            {
+              type: 'button',
+              title: address,
+              style: { ...smallButton, flex: '1 1 200px', textAlign: 'left', overflowWrap: 'anywhere' },
+              onClick: () => {
+                editTarget(address)
+                closeBook()
+              },
+            },
+            label && h('strong', null, label + ' · '),
+            h('code', null, address),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              style: { ...smallButton, flexShrink: 0 },
+              onClick: () => {
+                if (saved) {
+                  save({ favorites: prefs.favorites.filter((f) => !same(f.address, address)) })
+                  if (same(target, address)) setNote('')
+                } else save({ recent: prefs.recent.filter((a) => !same(a, address)) })
+              },
+            },
+            saved ? L('取消收藏', 'Unsave') : L('删除', 'Remove'),
+          ),
+        )
+      }
       const entry = (label, value, set, tx = false) =>
         h('input', {
           disabled: busy,
-          style: { ...input, flex: '1 1 270px', fontFamily: 'monospace' },
+          style: { ...input, flex: '1 1 245px', fontFamily: 'monospace', boxSizing: 'border-box' },
           required: true,
           pattern: tx ? '0x[a-fA-F0-9]{64}' : '0x[a-fA-F0-9]{40}',
           placeholder: label,
           'aria-label': label,
           value,
-          onChange: (e) => set(e.target.value.trim()),
+          onKeyDown: (e) => {
+            if (e.key === 'Escape') openBook(false)
+          },
+          onFocus: () => {
+            if (set === editTarget && !tx && (prefs.favorites.length || prefs.recent.length)) openBook(true)
+          },
+          onChange: (e) => {
+            set(e.target.value.trim())
+            openBook(false)
+            if (set !== editTarget) show([])
+          },
           autoComplete: 'off',
           spellCheck: false,
         })
@@ -951,42 +1138,56 @@ window.__ModuleLoader__.load({
                 labels[selectedLanguage],
                 h('span', { 'aria-hidden': true }, languageOpen ? '  ▴' : '  ▾'),
               ),
-              languageOpen && h(
-                'div',
-                {
-                  style: {
-                    position: 'absolute', right: 0, top: 'calc(100% + 5px)', zIndex: 10,
-                    ...box, display: 'grid', minWidth: 158, padding: 4,
-                    background: 'Canvas', color: 'CanvasText', boxShadow: '0 6px 20px #0002',
-                  },
-                },
-                ...Object.entries(labels).map(([key, label]) => {
-                  const checked = key === selectedLanguage
-                  return h(
-                    'button',
-                    {
-                      key,
-                      'aria-pressed': checked,
-                      style: {
-                        ...input, ...row, justifyContent: 'space-between', cursor: 'pointer',
-                        border: 0, borderRadius: 7, background: checked ? '#15967e26' : 'transparent',
-                      },
-                      onClick: () => {
-                        selectLanguage(key)
-                        openLanguage(false)
-                        trigger.current.focus()
-                      },
+              languageOpen &&
+                h(
+                  'div',
+                  {
+                    style: {
+                      position: 'absolute',
+                      right: 0,
+                      top: 'calc(100% + 5px)',
+                      zIndex: 10,
+                      ...box,
+                      display: 'grid',
+                      minWidth: 158,
+                      padding: 4,
+                      background: 'Canvas',
+                      color: 'CanvasText',
+                      boxShadow: '0 6px 20px #0002',
                     },
-                    label,
-                    checked && h('span', { 'aria-hidden': true }, '✓'),
-                  )
-                }),
-              ),
+                  },
+                  ...Object.entries(labels).map(([key, label]) => {
+                    const checked = key === selectedLanguage
+                    return h(
+                      'button',
+                      {
+                        key,
+                        'aria-pressed': checked,
+                        style: {
+                          ...input,
+                          ...row,
+                          justifyContent: 'space-between',
+                          cursor: 'pointer',
+                          border: 0,
+                          borderRadius: 7,
+                          background: checked ? '#15967e26' : 'transparent',
+                        },
+                        onClick: () => {
+                          selectLanguage(key)
+                          openLanguage(false)
+                          trigger.current.focus()
+                        },
+                      },
+                      label,
+                      checked && h('span', { 'aria-hidden': true }, '✓'),
+                    )
+                  }),
+                ),
             ),
           ),
           h(
             'form',
-            { onSubmit: submit, onChange: () => show([]), style: { ...box, display: 'grid', gap: 12 } },
+            { onSubmit: submit, style: { ...box, display: 'grid', minWidth: 0, gap: 12 } },
             h(
               'fieldset',
               { disabled: busy, style: { ...row, minWidth: 0, border: 0, padding: 0 } },
@@ -1005,6 +1206,7 @@ window.__ModuleLoader__.load({
                   'aria-expanded': menu,
                   onClick: () => {
                     openCoins(false)
+                    openBook(false)
                     openMenu(!menu)
                   },
                 },
@@ -1016,10 +1218,106 @@ window.__ModuleLoader__.load({
                   ? L('公开交易哈希', 'Public transaction hash')
                   : L('公开地址 · 0x…', 'Public address · 0x…'),
                 target,
-                setTarget,
+                editTarget,
                 kind === 'tx',
               ),
+              kind !== 'tx' &&
+                h(
+                  'button',
+                  {
+                    ref: bookTrigger,
+                    'aria-label': L('地址簿', 'Addresses'),
+                    type: 'button',
+                    style: { ...input, cursor: 'pointer' },
+                    'aria-expanded': bookOpen,
+                    onClick: () => {
+                      openBook(!bookOpen)
+                      openMenu(false)
+                      openCoins(false)
+                    },
+                  },
+                  favorite ? '★ ' : '☆ ',
+                  L('地址簿', 'Addresses'),
+                ),
             ),
+            bookOpen &&
+              kind !== 'tx' &&
+              h(
+                'fieldset',
+                {
+                  disabled: busy,
+                  style: { ...box, display: 'grid', gap: 10, minWidth: 0, margin: 0 },
+                  onKeyDown: (e) => {
+                    if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+                      e.stopPropagation()
+                      closeBook()
+                    }
+                  },
+                },
+                h(
+                  'div',
+                  { style: { ...row, justifyContent: 'space-between' } },
+                  h('strong', null, L('我的收藏', 'Favorites')),
+                  h('small', null, L('仅保存在本机', 'Stored locally')),
+                ),
+                publicAddress(target)
+                  ? h(
+                      'div',
+                      { style: row },
+                      h('input', {
+                        style: { ...input, flex: '1 1 150px' },
+                        maxLength: 40,
+                        placeholder: L('备注（可选）', 'Label (optional)'),
+                        'aria-label': L('地址备注', 'Address label'),
+                        value: note,
+                        onChange: (e) => setNote(e.target.value),
+                        onKeyDown: (e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault()
+                            saveFavorite()
+                          }
+                        },
+                      }),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          style: action,
+                          onClick: saveFavorite,
+                        },
+                        favorite ? L('保存备注', 'Save label') : L('收藏地址', 'Save address'),
+                      ),
+                    )
+                  : h('small', null, L('输入完整公开地址后可收藏。', 'Enter a public address to save it.')),
+                ...prefs.favorites.map((f) => addressRow(f.address, f.note, true)),
+                h(
+                  'div',
+                  { style: { ...row, justifyContent: 'space-between' } },
+                  h(
+                    'label',
+                    { style: row },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: prefs.history,
+                      onChange: (e) => save({ history: e.target.checked, recent: [] }),
+                    }),
+                    L('记录最近 10 个地址', 'Remember last 10 addresses'),
+                  ),
+                  prefs.recent.length > 0 &&
+                    h(
+                      'button',
+                      { type: 'button', style: smallButton, onClick: () => save({ recent: [] }) },
+                      L('清空记录', 'Clear history'),
+                    ),
+                ),
+                prefs.history &&
+                  h(
+                    'small',
+                    null,
+                    L('关闭后清空记录，保留收藏。', 'Turning this off clears history and keeps favorites.'),
+                  ),
+                ...prefs.recent.map((a) => addressRow(a, '', false)),
+              ),
             menu
               ? h(
                   'div',
@@ -1049,6 +1347,7 @@ window.__ModuleLoader__.load({
                         },
                         onClick: () => {
                           openMenu(false)
+                          if ((value === 'tx') !== (kind === 'tx')) editTarget('')
                           setKind(value)
                           const allowed =
                             value === 'holdings' ? catalog?.scouts : value === 'trend' ? catalog?.rpc : null
@@ -1089,7 +1388,7 @@ window.__ModuleLoader__.load({
                   if (e.key === 'Escape') setSearch('')
                 },
               }),
-              !query && list.length > popular.length
+              !query && (expanded || list.some((n) => !popular.includes(n)))
                 ? h(
                     'button',
                     {
@@ -1160,6 +1459,18 @@ window.__ModuleLoader__.load({
                     ),
                   ),
               ),
+              !compare &&
+                networks[id] &&
+                chip(
+                  prefs.pins.includes(id) ? L('取消置顶', 'Unpin') : L('置顶网络', 'Pin network'),
+                  prefs.pins.includes(id),
+                  () =>
+                    save({
+                      pins: prefs.pins.includes(id)
+                        ? prefs.pins.filter((n) => n !== id)
+                        : [id, ...prefs.pins],
+                    }),
+                ),
               kind === 'balance' && networks[id]
                 ? h(
                     'div',
@@ -1191,6 +1502,23 @@ window.__ModuleLoader__.load({
                       coinLabel(coin),
                       options.length > 1 && h('span', { 'aria-hidden': true }, coinOpen ? '▴' : '▾'),
                     ),
+                    coin !== 'custom' &&
+                      (coin !== 'native' || prefs.defaults[id]) &&
+                      chip(
+                        prefs.defaults[id] && (coin === 'native' || coin === prefs.defaults[id])
+                          ? L('恢复默认原生币', 'Reset to native')
+                          : L('设为默认', 'Set default'),
+                        coin === prefs.defaults[id],
+                        () => {
+                          const defaults = { ...prefs.defaults }
+                          if (coin === 'native' || coin === defaults[id]) {
+                            delete defaults[id]
+                            setCoin('native')
+                            show([])
+                          } else defaults[id] = coin
+                          save({ defaults })
+                        },
+                      ),
                   )
                 : null,
             ),
@@ -1251,6 +1579,7 @@ window.__ModuleLoader__.load({
                   coin === 'custom'
                     ? entry(L('ERC-20 合约地址', 'ERC-20 contract'), token, setToken)
                     : h('code', null, presets[coin]),
+                  coin !== 'custom' && h(Copy, { value: presets[coin], en }),
                   endpoint &&
                     h('small', null, L('测试网 RPC · ', 'Testnet RPC · ') + new URL(endpoint).hostname),
                 )
@@ -1301,6 +1630,12 @@ window.__ModuleLoader__.load({
               'Queries send addresses or transaction hashes to Etherscan, Blockscout or a public RPC. Verify the contract address when tokens share a symbol.',
             ),
           ),
+          storageError &&
+            h(
+              'small',
+              { role: 'alert' },
+              L('本地存储不可用，本次更改未持久保存。', 'Local storage unavailable. Changes are temporary.'),
+            ),
           error
             ? h(
                 'p',
@@ -1309,24 +1644,49 @@ window.__ModuleLoader__.load({
                   '未能加载网络目录，请检查 DSH 连接。',
                   'Network list unavailable. Check the DSH connection.',
                 ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    style: smallButton,
+                    onClick: () => {
+                      warn(false)
+                      setReload(reload + 1)
+                    },
+                  },
+                  L('重试', 'Retry'),
+                ),
               )
             : null,
-          busy ? h('p', { role: 'status' }, L('正在查询…', 'Loading…')) : null,
+          (busy || (!catalog && !error)) &&
+            h(
+              'div',
+              { role: 'status', style: row },
+              h('progress', { 'aria-label': L('加载中', 'Loading') }),
+              busy ? L('正在查询…', 'Querying…') : L('正在加载网络…', 'Loading networks…'),
+            ),
           ...results.map((v) =>
             v.error
               ? h(
                   'p',
                   { key: v.chainid, role: 'alert', style: { ...row, ...box } },
                   h('strong', null, v.network),
-                  v.hourly
-                    ? L(
-                        'Etherscan 本小时查询额度已用完，请稍后重试。',
-                        'Etherscan hourly quota reached. Try again later.',
-                      )
-                    : L(
-                        '查询失败，请核对地址及数据源可用性。',
-                        'Query failed. Check address and provider availability.',
-                      ),
+                  retryMessages[v.reason] ??
+                    L(
+                      '查询失败，请核对输入和数据源。',
+                      'Query failed. Check input and provider availability.',
+                    ),
+                  !['hourly', '400', '422', '404'].includes(v.reason) &&
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        style: smallButton,
+                        disabled: busy || !!query,
+                        onClick: (e) => submit(e, v.chainid),
+                      },
+                      L('重试', 'Retry'),
+                    ),
                   h(
                     'a',
                     {
@@ -1383,7 +1743,11 @@ window.__ModuleLoader__.load({
         typeof target !== 'string' ||
         typeof network !== 'string'
       )
-        return h('pre', { style: { whiteSpace: 'pre-wrap' } }, raw || (en ? 'DSH EVMScan · No data' : 'DSH EVMScan · 暂无数据'))
+        return h(
+          'pre',
+          { style: { whiteSpace: 'pre-wrap' } },
+          raw || (en ? 'DSH EVMScan · No data' : 'DSH EVMScan · 暂无数据'),
+        )
       const v = block.meta
       const transfers =
         transferKinds.includes(kind) &&
@@ -1440,6 +1804,8 @@ window.__ModuleLoader__.load({
                 'div',
                 null,
                 h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, target + ' ↗'),
+                ' ',
+                h(Copy, { value: target, en }),
               ),
             ),
         transfers
@@ -1455,6 +1821,7 @@ window.__ModuleLoader__.load({
                     'dd',
                     { key: 'v' + k, style: { margin: 0, fontVariantNumeric: 'tabular-nums' } },
                     fieldValue(k, v, en),
+                    /^0x[\da-f]{40}$/i.test(v) && h(Copy, { value: v, en }),
                   ),
                 ]),
             ),
@@ -1557,22 +1924,24 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'evmscan' }, Panel))
         ctx.slots.inject('sidebar.panellist', () =>
-          ctx.slots.register({ name: 'sidebar.panellist', id: 'evmscan', label: 'DSH EVMScan', order: 38 }, () =>
-            h(
-              'svg',
-              {
-                width: 18,
-                height: 18,
-                viewBox: '0 0 24 24',
-                fill: 'none',
-                stroke: 'currentColor',
-                strokeWidth: 2,
-                strokeLinecap: 'round',
-                'aria-hidden': true,
-              },
-              h('circle', { cx: 10.5, cy: 10.5, r: 8 }),
-              h('path', { d: 'M16.2 16.2 22 22M7 13v-2m3.5 2V9m3.5 4V7' }),
-            ),
+          ctx.slots.register(
+            { name: 'sidebar.panellist', id: 'evmscan', label: 'DSH EVMScan', order: 38 },
+            () =>
+              h(
+                'svg',
+                {
+                  width: 18,
+                  height: 18,
+                  viewBox: '0 0 24 24',
+                  fill: 'none',
+                  stroke: 'currentColor',
+                  strokeWidth: 2,
+                  strokeLinecap: 'round',
+                  'aria-hidden': true,
+                },
+                h('circle', { cx: 10.5, cy: 10.5, r: 8 }),
+                h('path', { d: 'M16.2 16.2 22 22M7 13v-2m3.5 2V9m3.5 4V7' }),
+              ),
           ),
         )
 

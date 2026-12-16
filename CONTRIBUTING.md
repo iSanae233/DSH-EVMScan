@@ -23,7 +23,7 @@ npm run package
 
 ## GitHub Release 附件
 
-每次发布时保留带版本号的安装包和 `SHA256SUMS`。另将同一个安装包复制为 `dsh-evmscan.tgz`，生成对应的 `dsh-evmscan.tgz.sha256`，将四个文件一起上传。README 中的 Latest 链接依赖这两个固定文件名。发布后通过固定链接下载并核对校验值。
+发布前更新 `package.json` 和 CHANGELOG。推送匹配包版本的正式标签（如 `v1.7.0`）将触发公开发布。工作流核对构建产物的 `SHA256SUMS`，保留带版本号的安装包，另生成 `dsh-evmscan.tgz`、`dsh-evmscan.tgz.sha256`，将四个文件一起上传。README 中的 Latest 链接依赖这两个固定文件名。发布后通过固定链接下载并核对校验值。
 
 ## macOS 隔离试用
 
@@ -64,8 +64,23 @@ npm run package
 4. 检查窄窗口、深浅色、中英文和键盘操作。区分无记录、零余额、限额与服务失败。
 5. 分开记录离线测试、真实数据快照、客户端实时查询和模型工具调用。记录验证版本及未覆盖项，避免把模拟结果当作线上结果。
 
+## 前端交互测试
+
+在项目根目录执行以下命令。浏览器依赖只安装到测试项目，不会随插件分发。
+
+```sh
+cd tests/frontend
+npm ci --ignore-scripts
+npx --no-install playwright install --only-shell chromium
+npm test
+```
+
+如已安装 Google Chrome，也可以跳过浏览器下载，在 macOS 或 Linux 上运行 `PW_CHANNEL=chrome npm test`。
+
+Playwright 挂载实际的 `client.js` 和 React 组件，模拟 DSH 插槽。网络目录由插件的本地接口生成，链上查询使用固定响应，不需要 API Key。测试覆盖 360、768、1100 像素宽度，检查键盘焦点、语言切换、地址簿、网络与币种偏好、单链重试和 NFT 筛选。正式 DSH 客户端和真实数据源仍需单独验证。
+
 ## GitHub Actions
 
-[ci.yml](.github/workflows/ci.yml) 配置了 push、pull request 和手动触发。测试矩阵覆盖 Ubuntu、macOS、Windows 与 Node.js 24、26。矩阵全部通过后，Ubuntu 使用 Node.js 24 构建并上传名为 `dsh-evmscan` 的 artifact，其中包含安装包和 SHA256SUMS。工作流不会发布到 npm 或创建 GitHub Release。
+[ci.yml](.github/workflows/ci.yml) 配置了 push、pull request 和手动触发。测试矩阵覆盖 Ubuntu、macOS、Windows 与 Node.js 24、26。Frontend Tests 与测试矩阵并行运行，失败时保留截图和 Playwright trace 7 天。两者全部通过后，Ubuntu 使用 Node.js 24 构建并上传名为 `dsh-evmscan` 的 artifact，其中包含安装包和 SHA256SUMS。分支推送、PR 和手动运行不会创建 Release。只有匹配包版本的正式标签推送会进入有写权限的发布任务。所有任务均不发布到 npm。
 
 DSH 参考资料：[组合包开发](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/publish.zh.md) · [工具和客户端展示接口](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cookbook/adding-a-tool.zh.md)

@@ -32,13 +32,22 @@ DSH does not update installed tarballs automatically. To upgrade, use the versio
 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045
 ```
 
-The result includes the balance, token contract, and block number. To try a test token, switch to **Testnet**, search for `84532` (Base Sepolia), and select USDC again. Changing networks resets the coin selection.
+The result includes the balance, token contract, and block number. To try a test token, switch to **Testnet**, search for `84532` (Base Sepolia), and select USDC again. Switching networks loads the saved default or the native coin.
 
 **In chat**, try these prompts in the same conversation. The model can call `evmscan_lookup` to retrieve the data.
 
 > Use EVMScan to check the USDC balance of 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 on Ethereum. Include the contract address and block number.
 
 > Show the latest ERC-721 transfers for that address on Ethereum. Which NFTs came in and which went out? Include each contract and token ID.
+
+## Addresses and preferences
+
+- **Addresses** — Enter a public address, open **Addresses**, add an optional label and save it. Choose a saved address to fill the form without running a query.
+- **Recent addresses** — Off by default. Opt in to remember the last 10 successfully queried addresses. Remove individual entries, clear the list or turn history off to erase it. Favorites stay saved.
+- **Pin network** — Select a single network and pin it to the front of its mainnet or testnet group.
+- **Set default** — Pick a preset token to remember it for that network. Choose **Reset to native** to undo. Custom contracts are never saved as defaults.
+
+Preferences stay in local storage. Anyone sharing the same browser profile and site may see saved addresses and labels. Keep labels free of sensitive information. The plugin does not send the address book to the model.
 
 ## What you can look up
 

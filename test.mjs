@@ -383,7 +383,7 @@ test('Sepolia presets and explicit ERC-20 addresses use the selected testnet onl
   assert.equal((await lookup({ ...args, kind: 'token', token: address })).fields.币种, 'ERC-20')
   assert.equal(rpc.mock.callCount(), 8)
 })
-test('sidebar filters networks and resets the token when switching chains', () => {
+function sidebar(fetch) {
   const slots = {},
     states = []
   let cursor = 0
@@ -396,7 +396,7 @@ test('sidebar filters networks and resets the token when switching chains', () =
       return [
         states[key],
         (value) => {
-          states[key] = value
+          states[key] = typeof value === 'function' ? value(states[key]) : value
         },
       ]
     },
@@ -406,9 +406,15 @@ test('sidebar filters networks and resets the token when switching chains', () =
   const root = { lang: 'zh-CN' }
   const window = {
     localStorage: {
-      setItem(key, value) { this[key] = value },
-      removeItem(key) { delete this[key] },
-      getItem(key) { return this[key] },
+      setItem(key, value) {
+        this[key] = value
+      },
+      removeItem(key) {
+        delete this[key]
+      },
+      getItem(key) {
+        return this[key]
+      },
     },
     __ModuleLoader__: {
       load({ factory }) {
@@ -426,7 +432,9 @@ test('sidebar filters networks and resets the token when switching chains', () =
   runInNewContext(readFileSync(new URL('client.js', import.meta.url), 'utf8'), {
     window,
     URL,
-    document: { documentElement: root },
+    AbortController,
+    fetch,
+    document: { documentElement: root, baseURI: 'https://localhost/' },
   })
   function render() {
     cursor = 0
@@ -458,6 +466,15 @@ test('sidebar filters networks and resets the token when switching chains', () =
   const change = (label, value) => field(label).props.onChange({ target: { value } })
   const chains = () => buttons().filter((n) => / · \d+$/.test(n.props['aria-label']))
   const loading = () => slots['tool.call.toolview']({ phase: 'loading' }).children[0]
+  const submit = () =>
+    render()
+      .find((n) => n.tag === 'form')
+      .props.onSubmit({ preventDefault() {} })
+  return { submit, render, root, window, buttons, button, press, field, change, chains, loading, states }
+}
+
+test('sidebar filters networks and resets the token when switching chains', () => {
+  const { render, root, window, button, press, field, change, chains, loading, states } = sidebar()
   assert.equal(field('界面语言 · 跟随 DSH').props['aria-expanded'], false)
   assert.equal(button('English'), undefined)
   root.lang = 'en-US'
@@ -599,7 +616,13 @@ test('transfer cards preserve IDs and filter promotions without dropping the und
     { ...nft, from: address, to: nft.from, tokenID: id, tokenSymbol: 'ENS' },
     { ...nft, from: address, tokenID: '22', tokenSymbol: '' },
   ]
-  mock(t, rows, rows, [], [{ ...nft, value: '1200', tokenDecimal: '2', tokenSymbol: 'ABC' }])
+  mock(
+    t,
+    rows,
+    rows,
+    [],
+    [{ ...nft, value: '12345678901234567890123', tokenDecimal: '2', tokenSymbol: 'ABC' }],
+  )
   async function load(kind) {
     states = []
     const v = await lookup({ kind, target: address })
@@ -648,7 +671,7 @@ test('transfer cards preserve IDs and filter promotions without dropping the und
   meta = await load('erc721')
   assert.ok(get('该网络上没有查到转账记录。请核对地址和网络。'))
   meta = await load('transfers')
-  assert.ok(get('12') && get('ABC'))
+  assert.ok(get('123,456,789,012,345,678,901.23') && get('ABC'))
 })
 
 test('hourly quota returns 429 without retrying or exposing upstream content', async (t) => {
@@ -696,4 +719,163 @@ test('DSH can resolve the localized plugin display names', () => {
     assert.equal(meta.title, 'DSH EVMScan')
     assert.ok(meta.description)
   }
+})
+
+test('address book keeps labels local, records only successful addresses with consent and supports clearing', async () => {
+  const calls = []
+  const { render, change, press, window, submit, field, button } = sidebar(async (_, init) => {
+    const data = JSON.parse(init.body)
+    calls.push(data)
+    return Response.json(data, { status: data.target.endsWith('c') ? 502 : 200 })
+  })
+  const prefs = () => JSON.parse(window.localStorage['dsh-evmscan.preferences'] ?? '{}')
+  const toggle = (checked) =>
+    render()
+      .find((n) => n.props?.type === 'checkbox')
+      .props.onChange({ target: { checked } })
+  const input = '公开地址 · 0x…'
+  change(input, address)
+  await submit()
+  assert.equal(prefs().recent, undefined)
+  press('地址簿')
+  change('地址备注', 'Main')
+  press('收藏地址')
+  toggle(true)
+  await submit()
+  change(input, '0x' + 'A'.repeat(40))
+  await submit()
+  assert.equal(prefs().recent.length, 1)
+  assert.equal(prefs().favorites[0].note, 'Main')
+  assert.ok(!JSON.stringify(calls).includes('Main'))
+  change(input, '0x' + 'c'.repeat(40))
+  await submit()
+  assert.equal(prefs().recent.length, 1)
+  press('地址簿')
+  render()
+    .find((n) => n.props?.title === address)
+    .props.onClick()
+  assert.equal(field(input).props.value, address)
+  press('地址簿')
+  assert.equal(field('地址备注').props.value, 'Main')
+  change('地址备注', 'Updated')
+  press('保存备注')
+  assert.deepEqual(prefs().favorites, [{ address, note: 'Updated' }])
+  press('删除')
+  assert.deepEqual(prefs().recent, [])
+  await submit()
+  press('地址簿')
+  press('清空记录')
+  assert.deepEqual(prefs().recent, [])
+  for (let i = 0; i < 12; i++) {
+    change(input, '0x' + (i + 1).toString(16).padStart(40, '0'))
+    await submit()
+  }
+  assert.equal(prefs().recent.length, 10)
+  press('地址簿')
+  toggle(false)
+  assert.deepEqual(prefs().recent, [])
+  assert.equal(prefs().favorites.length, 1)
+  press('取消收藏')
+  assert.deepEqual(prefs().favorites, [])
+  toggle(true)
+  press('币种查询')
+  press('交易解析')
+  assert.equal(button('地址簿'), undefined)
+  change('公开交易哈希', target)
+  await submit()
+  assert.ok(!JSON.stringify(prefs()).includes(target))
+})
+test('pinning a network and setting a preferred token stay chain-specific', () => {
+  const { press, button, chains } = sidebar()
+  press('全部 (30)')
+  press('Gnosis · 100')
+  press('置顶网络')
+  press('收起')
+  press('Ethereum · 1')
+  assert.equal(chains()[0].props['aria-label'], 'Gnosis · 100')
+  press('选择币种 · ETH · 原生币')
+  press('USDC')
+  press('设为默认')
+  press('BNB Smart Chain · 56')
+  assert.ok(button('选择币种 · BNB · 原生币'))
+  press('Ethereum · 1')
+  assert.ok(button('选择币种 · USDC'))
+  press('恢复默认原生币')
+  assert.ok(button('选择币种 · ETH · 原生币'))
+  press('Gnosis · 100')
+  press('取消置顶')
+  press('Ethereum · 1')
+  assert.equal(chains().length, 7)
+})
+test('retry only repeats the failed chain and keeps successful results', async () => {
+  const calls = []
+  const { submit, press, change, render, button } = sidebar(async (_, init) => {
+    const args = JSON.parse(init.body)
+    calls.push(args.chainid)
+    return Response.json(args, { status: calls.length === 2 ? 504 : 200 })
+  })
+  press('币种查询')
+  press('多链对比')
+  change('公开地址 · 0x…', address)
+  await submit()
+  assert.ok(render().some((n) => n.children.includes('查询超时，请重试。')))
+  await button('重试').props.onClick({ preventDefault() {} })
+  assert.deepEqual(calls, ['1', '56', '137', '56'])
+  assert.deepEqual(
+    render()
+      .filter((n) => n.props?.phase === 'result')
+      .map((n) => n.props.block.meta.chainid),
+    ['1', '56', '137'],
+  )
+})
+test('route separates unsupported queries, timeouts, rate limits, and missing transactions', async (t) => {
+  const responses = [
+    new Response('', { status: 504 }),
+    new Response('', { status: 429 }),
+    Response.json({ id: 1, result: { structuredContent: { data: { ok: true, result: null } } } }),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  for (const [args, status] of [
+    [{ kind: 'trend', chainid: '11155111', target: address }, 422],
+    [{ kind: 'holdings', target: address }, 504],
+    [{ kind: 'holdings', target: address }, 429],
+    [{ kind: 'tx', target }, 404],
+    [{ kind: 'balance', target: 'bad' }, 400],
+  ]) {
+    const req = {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-evmscan': '1' },
+      async *[Symbol.asyncIterator]() {
+        yield JSON.stringify(args)
+      },
+    }
+    const res = {
+      once() {},
+      setHeader() {},
+      end(body) {
+        this.body = JSON.parse(body)
+      },
+    }
+    await handleRequest(req, res)
+    assert.equal(res.statusCode, status)
+    assert.deepEqual(res.body, status === 429 ? { error: 429, reason: 'rate' } : { error: status })
+  }
+})
+
+test('address book remains usable when local storage is blocked', () => {
+  const { window, press, change, render, field } = sidebar()
+  window.localStorage.setItem = () => {
+    throw Error('disabled')
+  }
+  change('公开地址 · 0x…', address)
+  press('地址簿')
+  change('地址备注', 'Session')
+  press('收藏地址')
+  assert.ok(render().some((n) => n.props?.role === 'alert'))
+  change('公开地址 · 0x…', '')
+  press('地址簿')
+  render()
+    .find((n) => n.props?.title === address)
+    .props.onClick()
+  assert.equal(field('公开地址 · 0x…').props.value, address)
 })

@@ -63,6 +63,21 @@ const address = /^0x[\da-fA-F]{40}$/
 const hash = /^0x[\da-fA-F]{64}$/
 
 class HourlyLimit extends Error {}
+class LookupFailure extends Error {
+  constructor(status, message) {
+    super(message)
+    this.status = status
+  }
+}
+
+function checkResponse(response, service) {
+  if (response.ok) return
+  const status = response.status
+  throw new LookupFailure(
+    status === 429 ? 429 : [408, 504].includes(status) ? 504 : 502,
+    service + ' HTTP ' + status,
+  )
+}
 
 async function query(name, args, signal, retry = true) {
   async function again() {
@@ -102,7 +117,7 @@ async function query(name, args, signal, retry = true) {
     await response.body?.cancel()
     return again()
   }
-  if (!response.ok) throw Error('Etherscan HTTP ' + response.status)
+  checkResponse(response, 'Etherscan')
   const body = await readBody(response)
   const events =
     body.includes('data:') && !body.trimStart().startsWith('{')
@@ -133,6 +148,10 @@ async function query(name, args, signal, retry = true) {
       throw new HourlyLimit('Etherscan 本小时查询额度已用完，请稍后重试')
     if (retry && /rate limit|too many requests|timeout|temporarily|try again|upstream/i.test(reason))
       return again()
+    if (/rate limit|too many requests/i.test(reason)) throw new LookupFailure(429, '请求过于频繁')
+    if (/timeout|timed out/i.test(reason)) throw new LookupFailure(504, '请求超时')
+    if (/unsupported (chain|network)|chain (is )?not supported/i.test(reason))
+      throw new LookupFailure(422, '不支持此网络')
     throw Error(name + ' 查询失败，请检查网络支持、参数或免密钥限额')
   }
   return data.result
@@ -316,7 +335,7 @@ async function connect(chainid, signal) {
   const url =
     testTokenRpc[chainid] ??
     (rpcNetworks[chainid] && 'https://' + rpcNetworks[chainid] + '-rpc.publicnode.com')
-  if (!url) throw Error('该网络无 RPC 数据源')
+  if (!url) throw new LookupFailure(422, '该网络无 RPC 数据源')
   async function rpc(method, params) {
     const response = await fetch(url, {
       signal,
@@ -325,7 +344,7 @@ async function connect(chainid, signal) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     })
-    if (!response.ok) throw Error('RPC HTTP ' + response.status)
+    checkResponse(response, 'RPC')
     const data = JSON.parse(await readBody(response))
     if (
       data.id !== 1 ||
@@ -341,7 +360,7 @@ async function connect(chainid, signal) {
 }
 
 async function holdings(chainid, target, signal) {
-  if (!scouts[chainid]) throw Error('该网络无 Blockscout 持仓数据源')
+  if (!scouts[chainid]) throw new LookupFailure(422, '该网络无 Blockscout 持仓数据源')
   const response = await fetch(
     'https://' +
       (chainid === '10' ? 'explorer.optimism.io' : scouts[chainid] + '.blockscout.com') +
@@ -350,7 +369,7 @@ async function holdings(chainid, target, signal) {
       '/tokens?type=ERC-20',
     { signal, redirect: 'error' },
   )
-  if (!response.ok) throw Error('Blockscout HTTP ' + response.status)
+  checkResponse(response, 'Blockscout')
   const page = JSON.parse(await readBody(response))
   if (!Array.isArray(page.items)) throw Error('持仓响应无效')
   return {
@@ -373,9 +392,9 @@ async function holdings(chainid, target, signal) {
 export async function handleRequest(req, res) {
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
-  const fail = (status) => {
+  const fail = (status, reason) => {
     res.statusCode = status
-    res.end(JSON.stringify({ error: status }))
+    res.end(JSON.stringify({ error: status, reason }))
   }
   if (req.method !== 'POST') return fail(405)
   if (req.headers['content-type'] !== 'application/json' || req.headers['x-evmscan'] !== '1') return fail(415)
@@ -387,7 +406,12 @@ export async function handleRequest(req, res) {
       body += part
       if (body.length > 1024) return fail(413)
     }
-    const args = JSON.parse(body)
+    let args
+    try {
+      args = JSON.parse(body)
+    } catch {
+      return fail(400)
+    }
     if (
       !args ||
       typeof args !== 'object' ||
@@ -411,7 +435,11 @@ export async function handleRequest(req, res) {
     const value = await lookup(args, { signal: ctrl.signal })
     res.end(JSON.stringify(value))
   } catch (error) {
-    if (!res.destroyed) fail(error instanceof HourlyLimit ? 429 : error instanceof SyntaxError ? 400 : 422)
+    if (res.destroyed) return
+    if (error instanceof HourlyLimit) return fail(429)
+    if (error instanceof LookupFailure) return fail(error.status, error.status === 429 ? 'rate' : undefined)
+    if (error.name === 'TimeoutError' || /TIMEOUT|ETIMEDOUT/.test(error.cause?.code)) return fail(504)
+    fail(502)
   }
 }
 
@@ -419,7 +447,8 @@ export async function lookup(
   { kind, target, chainid = '1', section = 'summary', offset = 0, token, coin },
   { signal } = {},
 ) {
-  if (typeof chainid !== 'string' || !Object.hasOwn(networks, chainid)) throw Error('不支持此网络')
+  if (typeof chainid !== 'string' || !Object.hasOwn(networks, chainid))
+    throw new LookupFailure(422, '不支持此网络')
   if (
     !kinds.includes(kind) ||
     !['summary', 'source', 'abi'].includes(section) ||
@@ -428,18 +457,22 @@ export async function lookup(
     (kind !== 'contract' && section !== 'summary') ||
     (section === 'summary' && offset)
   )
-    throw Error('查询参数无效')
+    throw new LookupFailure(400, '查询参数无效')
   if (coin !== undefined) {
-    if (kind !== 'balance' || token !== undefined || typeof coin !== 'string') throw Error('币种参数无效')
+    if (kind !== 'balance' || token !== undefined || typeof coin !== 'string')
+      throw new LookupFailure(400, '币种参数无效')
     if (coin !== 'native' && coin !== networks[chainid][2]) {
-      if (!Object.hasOwn(coins[chainid] ?? {}, coin)) throw Error('当前网络未内置此币种，请指定合约')
+      if (!Object.hasOwn(coins[chainid] ?? {}, coin))
+        throw new LookupFailure(422, '当前网络未内置此币种，请指定合约')
       token = coins[chainid][coin]
       kind = 'token'
     }
   }
-  if (kind === 'token') checked(token, address)
-  else if (token !== undefined) throw Error('仅 token 查询接受代币合约')
-  checked(target, kind === 'tx' ? hash : address)
+  if (kind === 'token' && (typeof token !== 'string' || !address.test(token)))
+    throw new LookupFailure(400, '代币合约格式错误')
+  if (kind !== 'token' && token !== undefined) throw new LookupFailure(400, '仅 token 查询接受代币合约')
+  if (typeof target !== 'string' || !(kind === 'tx' ? hash : address).test(target))
+    throw new LookupFailure(400, '地址或交易哈希格式错误')
   const [network, host, symbol] = networks[chainid]
   const native = (value) => units(value, 18) + ' ' + symbol
   const url =
@@ -479,7 +512,7 @@ export async function lookup(
     details = page.items
     fields = { 'ERC-20 持仓（本页）': String(details.length), 还有更多: page.more ? '是' : '否' }
   } else if (kind === 'token' || kind === 'trend') {
-    if (kind === 'trend' && !rpcNetworks[chainid]) throw Error('该网络不支持余额趋势')
+    if (kind === 'trend' && !rpcNetworks[chainid]) throw new LookupFailure(422, '该网络不支持余额趋势')
     source = testTokenRpc[chainid] ? new URL(testTokenRpc[chainid]).hostname : 'PublicNode'
     const rpc = await connect(chainid, stop)
     const head = number(await rpc('eth_blockNumber', []))
@@ -565,7 +598,7 @@ export async function lookup(
     }))
   } else if (kind === 'tx') {
     const tx = await get('get_transaction_by_hash')
-    if (!tx || tx.hash?.toLowerCase() !== target.toLowerCase()) throw Error('未找到匹配交易')
+    if (!tx || tx.hash?.toLowerCase() !== target.toLowerCase()) throw new LookupFailure(404, '未找到匹配交易')
     if (tx.chainId != null && number(tx.chainId) !== BigInt(chainid)) throw Error('交易网络不匹配')
     const r = tx.blockNumber == null ? null : await secondary('get_transaction_receipt')
     if (r && r.transactionHash?.toLowerCase() !== target.toLowerCase()) throw Error('交易回执不匹配')

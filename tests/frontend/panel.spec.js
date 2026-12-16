@@ -1,0 +1,231 @@
+import { test as base, expect } from '@playwright/test'
+import { buildSync } from 'esbuild'
+import { handleRequest, networks } from '../../index.js'
+
+const script = buildSync({ entryPoints: ['host.js'], bundle: true, write: false }).outputFiles[0].text
+const origin = 'https://dsh.test/'
+const address = '0x' + 'a'.repeat(40)
+const tokenId = '1234567890123456789012345678901234567890'
+const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' })
+const target = (page) => page.getByLabel('Public address', { exact: false })
+const prefs = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('dsh-evmscan.preferences')))
+
+// Exercise the real catalog route. All chain responses below are deterministic fixtures.
+async function catalog() {
+  let body
+  await handleRequest(
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-evmscan': '1' },
+      async *[Symbol.asyncIterator]() {
+        yield '{"kind":"networks"}'
+      },
+    },
+    {
+      once() {},
+      setHeader() {},
+      end(value) {
+        body = value
+      },
+    },
+  )
+  return body
+}
+
+const test = base.extend({
+  app: async ({ page }, use) => {
+    const errors = []
+    const calls = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('console', (m) => {
+      if (m.type() === 'error' && !m.text().startsWith('Failed to load resource:')) errors.push(m.text())
+    })
+    await page.route('**/*', async (route) => {
+      const request = route.request()
+      if (request.url() === origin)
+        return route.fulfill({
+          contentType: 'text/html',
+          body: '<!doctype html><html lang="en"><meta name="color-scheme" content="light dark"><style>*{box-sizing:border-box}body{margin:0;font:15px system-ui}main{height:100vh}button,input{font:inherit}</style><main></main><script src="/host.js"></script>',
+        })
+      if (request.url() === origin + 'host.js')
+        return route.fulfill({ contentType: 'text/javascript', body: script })
+      if (request.url() !== origin + 'api/evmscan/lookup') {
+        errors.push(request.url())
+        return route.abort()
+      }
+      const args = request.postDataJSON()
+      if (args.kind === 'networks')
+        return route.fulfill({ contentType: 'application/json', body: await catalog() })
+      calls.push(args)
+      const { chainid, kind, target } = args
+      if (chainid === '56' && calls.filter((c) => c.chainid === '56').length === 1)
+        return route.fulfill({ status: 504, json: { error: 504 } })
+      const [network, host] = networks[chainid]
+      const details =
+        kind === 'erc721'
+          ? [
+              {
+                hash: '0x' + '1'.repeat(64),
+                from: '0x' + '0'.repeat(40),
+                to: target,
+                contract: '0x' + 'b'.repeat(40),
+                symbol: 'Example',
+                tokenId,
+                raw: '1',
+                timeStamp: '1700000000',
+              },
+            ]
+          : undefined
+      return route.fulfill({
+        json: {
+          chainid,
+          network,
+          kind,
+          target,
+          details,
+          fields: { 余额: '123456.000000000000000001' },
+          url: 'https://' + host + '/address/' + target,
+        },
+      })
+    })
+    await page.goto(origin)
+    await expect(button(page, 'Ethereum · 1')).toBeVisible()
+    await use({ calls })
+    expect(errors).toEqual([])
+  },
+})
+
+async function fits(page) {
+  const overflow = await page
+    .locator('main,main div,form,fieldset,section,summary,button')
+    .evaluateAll((nodes) =>
+      nodes
+        .filter((n) => n.clientWidth && n.scrollWidth > n.clientWidth + 1)
+        .map((n) => [n.tagName, n.scrollWidth - n.clientWidth, n.textContent.slice(0, 30)]),
+    )
+  expect(overflow).toEqual([])
+}
+
+test('keyboard language menu, host locale and disclosure', async ({ page, app }) => {
+  const menu = button(page, 'Language · Follow DSH')
+  await menu.press('Enter')
+  await button(page, 'English').press('Escape')
+  await expect(menu).toBeFocused()
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  await page.evaluate(() => {
+    document.documentElement.lang = 'zh-CN'
+  })
+  await button(page, '界面语言 · 跟随 DSH').click()
+  await button(page, 'English').click()
+  await page.reload()
+  await expect(button(page, 'Language · English')).toBeVisible()
+  await expect(page.getByText(/Etherscan Keyless/)).toBeHidden()
+  await page.getByText('Query details').click()
+  await expect(page.getByText(/Etherscan Keyless/)).toBeVisible()
+  expect(app.calls).toHaveLength(0)
+  await fits(page)
+})
+
+test('local address book, history consent and clearing', async ({ page, app }) => {
+  await target(page).fill(address)
+  await button(page, 'Addresses').click()
+  const history = page.getByRole('checkbox')
+  await expect(history).not.toBeChecked()
+  await page.getByLabel('Address label').fill('Personal label')
+  await button(page, 'Save address').click()
+  const saved = await button(page, /Personal label/).boundingBox()
+  const remove = await button(page, 'Unsave').boundingBox()
+  expect(remove.y).toBeLessThan(saved.y + saved.height)
+  await fits(page)
+  await history.check()
+  await button(page, 'Explore →').click()
+  await expect(page.getByText('123,456.000000000000000001')).toBeVisible()
+  expect(await prefs(page)).toMatchObject({ recent: [address] })
+  await page.reload()
+  await target(page).focus()
+  await button(page, /Personal label/).click()
+  await expect(target(page)).toHaveValue(address)
+  await button(page, 'Addresses').click()
+  await history.uncheck()
+  expect(await prefs(page)).toMatchObject({ recent: [], favorites: [{ address, note: 'Personal label' }] })
+  expect(app.calls).toEqual([{ kind: 'balance', target: address, chainid: '1', coin: 'native' }])
+  await fits(page)
+})
+
+test('pinned networks and coin preferences survive reload without leaking to testnets', async ({
+  page,
+  app,
+}) => {
+  await button(page, 'All (30)').click()
+  await button(page, 'Gnosis · 100').click()
+  await expect(button(page, 'Less')).toBeVisible()
+  await button(page, 'Pin network').click()
+  await button(page, 'Ethereum · 1').click()
+  await button(page, /Choose coin/).click()
+  await button(page, 'USDC').click()
+  await button(page, 'Set default').click()
+  await page.reload()
+  await expect(button(page, 'Choose coin · USDC')).toBeVisible()
+  await expect(button(page, 'Gnosis · 100')).toBeVisible()
+  await button(page, 'Testnet').click()
+  const search = page.getByLabel('Search networks')
+  await search.fill('84532')
+  await search.press('Enter')
+  await expect(button(page, 'Base Sepolia · 84532')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Choose coin · ETH · Testnet native').click()
+  await expect(button(page, 'USDC · Test token')).toBeVisible()
+  await button(page, 'Custom ERC-20').click()
+  await page.getByLabel('ERC-20 contract').fill(address)
+  await button(page, 'Mainnet').click()
+  await expect(button(page, 'Choose coin · USDC')).toBeVisible()
+  await expect(page.getByLabel('ERC-20 contract')).toHaveCount(0)
+  expect(app.calls).toHaveLength(0)
+  await fits(page)
+})
+
+test('retry only the failed chain and preserve result order', async ({ page, app }) => {
+  await button(page, 'Coin balance').click()
+  await button(page, /^Compare/).click()
+  await target(page).fill(address)
+  await button(page, 'Explore →').click()
+  await expect(page.getByRole('alert')).toContainText('timed out')
+  await expect(page.locator('section')).toHaveCount(2)
+  await button(page, 'Retry').click()
+  await expect(page.locator('section')).toHaveText([/Ethereum/, /BNB Smart Chain/, /Polygon/])
+  expect(app.calls.map((c) => c.chainid)).toEqual(['1', '56', '137', '56'])
+  await fits(page)
+})
+
+test('NFT search, full token ID and local filters', async ({ page, app }) => {
+  await button(page, 'Coin balance').click()
+  await button(page, /^ERC-721 activity/).click()
+  await target(page).fill(address)
+  await button(page, 'Explore →').click()
+  const search = page.getByLabel('Search transfers')
+  await search.fill('#999')
+  await expect(page.getByText('No matching transfers')).toBeVisible()
+  await search.fill('#123')
+  await page.locator('summary').filter({ hasText: 'Example' }).click()
+  await expect(page.getByText(tokenId, { exact: true })).toBeVisible()
+  expect(app.calls).toHaveLength(1)
+  await fits(page)
+})
+
+test('keyboard saves a label without querying and Escape restores focus', async ({ page, app }) => {
+  await target(page).fill(address)
+  const book = button(page, 'Addresses')
+  await book.press('Enter')
+  const label = page.getByLabel('Address label')
+  await label.fill('我的账户')
+  await label.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  await expect(button(page, /我的账户/)).toHaveCount(0)
+  await label.press('Enter')
+  await expect(button(page, /我的账户/)).toBeVisible()
+  await label.press('Escape')
+  await expect(book).toBeFocused()
+  await expect(book).toHaveAttribute('aria-expanded', 'false')
+  await book.press('Enter')
+  await button(page, /我的账户/).press('Enter')
+  await expect(book).toBeFocused()
+  expect(app.calls).toHaveLength(0)
+})
