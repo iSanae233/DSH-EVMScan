@@ -16,35 +16,13 @@ EVMScan follows the DSH interface language by default. Open the language menu an
 
 Tested with DSH Desktop 0.3.0-rc.3 on macOS. The plugin declares support for DSH versions `>=0.3.0-rc.3 <0.4.0`.
 
-### Install the latest release
-
-With the DSH CLI, run this command to install directly from GitHub.
+Install the latest stable release with the DSH CLI.
 
 ```sh
 dsh plugin add https://github.com/iSanae233/DSH-EVMScan/releases/latest/download/dsh-evmscan.tgz
 ```
 
-The Latest link selects the current stable release for a fresh install. DSH does not automatically update installed tarballs. To upgrade, use the new versioned `.tgz` from [Releases](https://github.com/iSanae233/DSH-EVMScan/releases/latest) to avoid reusing a cached package.
-
-### DSH Desktop
-
-1. [Download the latest installer](https://github.com/iSanae233/DSH-EVMScan/releases/latest/download/dsh-evmscan.tgz) · [SHA-256](https://github.com/iSanae233/DSH-EVMScan/releases/latest/download/dsh-evmscan.tgz.sha256)
-2. Keep the `.tgz` intact in a folder DSH can read. You do not need npm to install a prebuilt package.
-3. In DSH, open **Plugins → Installed → Add plugin**. Enter the absolute path to the `.tgz`, install it, and enable the plugin. In the sidebar, look for **DSH EVMScan** beside the magnifying glass with three bars.
-
-<details>
-<summary>Build from source instead</summary>
-
-With Node.js 24 or 26, npm, and tar installed, run these commands in the repository root.
-
-```sh
-npm test
-npm run package
-```
-
-The installer and `SHA256SUMS` are written to `dist/`. Use the `.tgz` in step 3.
-
-</details>
+DSH does not update installed tarballs automatically. To upgrade, use the versioned `.tgz` from the [latest release](https://github.com/iSanae233/DSH-EVMScan/releases/latest) to avoid cached copies.
 
 ## Try it
 
