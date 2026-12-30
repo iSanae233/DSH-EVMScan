@@ -14,7 +14,7 @@ EVMScan follows the DSH interface language by default. Open the language menu an
 
 ## Install
 
-Tested with DSH Desktop 0.3.0-rc.3 on macOS. The plugin declares support for DSH versions `>=0.3.0-rc.3 <0.4.0`.
+DSH version range: `>=0.3.0-rc.3 <0.4.0 || >=0.4.0-rc.2 <0.5.0`. The compatibility tests install the package and check tool registration on 0.3.0-rc.3 and 0.4.0-rc.2.
 
 Install the latest stable release with the DSH CLI.
 
@@ -74,6 +74,8 @@ Filter by direction or search for a token ID such as `#1946`. Expand a row to co
 Expand **Query details** below the search form to see where queries go and which Etherscan mode is active. **Etherscan Keyless** uses the default service. **Etherscan API** means DSH has loaded your key.
 
 - **Use public addresses and transaction hashes only.** Never enter a private key or recovery phrase. EVMScan cannot sign or broadcast transactions.
+- **Holdings** normally shows the first Blockscout page. If access is blocked, PublicNode checks preset tokens only, including zero balances. Check the coverage count and open the explorer for other assets.
+- The sidebar and chat tool share identical in-flight requests and reuse successful results in process memory for up to 10 seconds (32 entries). Errors and partial holdings are not cached.
 - Queries send identifiers to Etherscan, Blockscout, or public RPC providers. If an Etherscan balance lookup fails, supported networks may retry through PublicNode. Chat queries and results may remain in DSH history and model context.
 - If you hit a rate limit, wait or open the block explorer. A failed lookup does not mean a zero balance. To use your own quota, set `EVMSCAN_ETHERSCAN_KEY` in the DSH host environment and restart DSH. Keep the key out of chat.
 

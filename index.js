@@ -64,24 +64,27 @@ const hash = /^0x[\da-fA-F]{64}$/
 
 class HourlyLimit extends Error {}
 class LookupFailure extends Error {
-  constructor(status, message) {
+  constructor(status, message, provider) {
     super(message)
     this.status = status
+    this.provider = provider
   }
 }
 
 function checkResponse(response, service) {
   if (response.ok) return
   const status = response.status
+  response.body?.cancel().catch(() => {})
   throw new LookupFailure(
     status === 429 ? 429 : [408, 504].includes(status) ? 504 : 502,
     service + ' HTTP ' + status,
+    service,
   )
 }
 
 async function query(name, args, signal, retry = true) {
-  async function again() {
-    await delay(1400, undefined, { signal })
+  async function again(ms = 1400) {
+    await delay(ms, undefined, { signal })
     return query(name, args, signal, false)
   }
   const key = process.env.EVMSCAN_ETHERSCAN_KEY?.trim()
@@ -115,7 +118,11 @@ async function query(name, args, signal, retry = true) {
   if (!response) return again()
   if (retry && [429, 502, 503, 504].includes(response.status)) {
     await response.body?.cancel()
-    return again()
+    const header = response.headers.get('retry-after')?.trim()
+    const wait = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now()
+    // Leave time for RPC fallback instead of retrying before the provider allows it.
+    if (Number.isNaN(wait)) return again()
+    if (wait <= 5000) return again(Math.max(1400, wait))
   }
   checkResponse(response, 'Etherscan')
   const body = await readBody(response)
@@ -148,7 +155,8 @@ async function query(name, args, signal, retry = true) {
       throw new HourlyLimit('Etherscan 本小时查询额度已用完，请稍后重试')
     if (retry && /rate limit|too many requests|timeout|temporarily|try again|upstream/i.test(reason))
       return again()
-    if (/rate limit|too many requests/i.test(reason)) throw new LookupFailure(429, '请求过于频繁')
+    if (/rate limit|too many requests/i.test(reason))
+      throw new LookupFailure(429, '请求过于频繁', 'Etherscan')
     if (/timeout|timed out/i.test(reason)) throw new LookupFailure(504, '请求超时')
     if (/unsupported (chain|network)|chain (is )?not supported/i.test(reason))
       throw new LookupFailure(422, '不支持此网络')
@@ -359,6 +367,36 @@ async function connect(chainid, signal) {
   return rpc
 }
 
+async function tokenBalance(rpc, head, target, token) {
+  const call = (data) => rpc('eth_call', [{ to: token, data }, '0x' + head.toString(16)])
+  const [raw, precision] = await Promise.all([
+    call('0x70a08231' + target.slice(2).padStart(64, '0')),
+    call('0x313ce567'),
+  ])
+  if (!hash.test(raw) || !hash.test(precision) || number(precision) > 255n)
+    throw Error('代币余额或精度不可用')
+  const decimals = Number(number(precision))
+  return { raw: String(number(raw)), decimals, amount: units(raw, decimals) }
+}
+
+async function presetHoldings(chainid, target, signal) {
+  const rpc = await connect(chainid, signal)
+  const head = number(await rpc('eth_blockNumber', []))
+  const items = []
+  const presets = Object.entries(coins[chainid])
+  for (const [symbol, contract] of presets) {
+    try {
+      const balance = await tokenBalance(rpc, head, target, contract)
+      items.push({ symbol, contract, name: '', ...balance })
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error.status === 429) throw error
+    }
+  }
+  if (!items.length) throw new LookupFailure(502, 'Blockscout 和预设代币查询均不可用')
+  return { items, total: presets.length, block: String(head) }
+}
+
 async function holdings(chainid, target, signal) {
   if (!scouts[chainid]) throw new LookupFailure(422, '该网络无 Blockscout 持仓数据源')
   const response = await fetch(
@@ -368,7 +406,26 @@ async function holdings(chainid, target, signal) {
       target +
       '/tokens?type=ERC-20',
     { signal, redirect: 'error' },
-  )
+  ).catch((error) => {
+    signal.throwIfAborted()
+    if (['ECONNRESET', 'UND_ERR_SOCKET'].includes(error.cause?.code)) return null
+    throw error
+  })
+  if (!response || [403, 502, 503].includes(response.status)) {
+    await response?.body?.cancel()
+    try {
+      return await presetHoldings(chainid, target, signal)
+    } catch (error) {
+      signal.throwIfAborted()
+      if (
+        response?.status !== 403 ||
+        [429, 504].includes(error.status) ||
+        /TIMEOUT|ETIMEDOUT/.test(error.cause?.code)
+      )
+        throw error
+      throw new LookupFailure(403, 'Blockscout 拒绝访问，预设代币查询也不可用')
+    }
+  }
   checkResponse(response, 'Blockscout')
   const page = JSON.parse(await readBody(response))
   if (!Array.isArray(page.items)) throw Error('持仓响应无效')
@@ -386,6 +443,71 @@ async function holdings(chainid, target, signal) {
         amount: decimals === null ? null : units(value, decimals),
       }
     }),
+  }
+}
+
+// Share work across the sidebar and tool. Each caller owns its cancellation.
+const pending = new Map()
+const recent = new Map()
+async function sharedLookup(args, { signal } = {}) {
+  signal?.throwIfAborted()
+  const { kind, target, chainid = '1', coin, token, section = 'summary', offset = 0 } = args
+  const values = [kind, target, chainid, coin, token, section, offset]
+  if (values.some((v) => v !== undefined && typeof v !== 'string' && !Number.isSafeInteger(v)))
+    return lookup(args, { signal })
+  const key = JSON.stringify([!!process.env.EVMSCAN_ETHERSCAN_KEY?.trim(), ...values])
+  const cached = recent.get(key)
+  if (cached && cached.until > Date.now()) return JSON.parse(cached.json)
+  if (cached) {
+    clearTimeout(cached.timer)
+    recent.delete(key)
+  }
+  let job = pending.get(key)
+  if (!job) {
+    const ctrl = new AbortController()
+    job = { ctrl, count: 0 }
+    pending.set(key, job)
+    job.promise = lookup(args, { signal: ctrl.signal })
+      .then((value) => {
+        if (
+          !ctrl.signal.aborted &&
+          !value.fields.部分数据缺失 &&
+          !(value.kind === 'holdings' && value.source !== 'Blockscout')
+        ) {
+          const json = JSON.stringify(value)
+          if (json.length > 65536) return value
+          if (recent.size >= 32) {
+            const oldest = recent.keys().next().value
+            clearTimeout(recent.get(oldest).timer)
+            recent.delete(oldest)
+          }
+          const entry = { json, until: Date.now() + 10000 }
+          recent.set(key, entry)
+          entry.timer = setTimeout(() => {
+            if (recent.get(key) === entry) recent.delete(key)
+          }, 10000).unref()
+        }
+        return value
+      })
+      .finally(() => {
+        if (pending.get(key) === job) pending.delete(key)
+      })
+  }
+  job.count++
+  let abort
+  try {
+    if (!signal) return structuredClone(await job.promise)
+    const cancelled = new Promise((_, reject) => {
+      abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+    })
+    return structuredClone(await Promise.race([job.promise, cancelled]))
+  } finally {
+    if (abort) signal.removeEventListener('abort', abort)
+    if (--job.count === 0 && pending.get(key) === job) {
+      pending.delete(key)
+      job.ctrl.abort()
+    }
   }
 }
 
@@ -432,12 +554,16 @@ export async function handleRequest(req, res) {
           keyed: !!process.env.EVMSCAN_ETHERSCAN_KEY?.trim(),
         }),
       )
-    const value = await lookup(args, { signal: ctrl.signal })
+    const value = await sharedLookup(args, { signal: ctrl.signal })
     res.end(JSON.stringify(value))
   } catch (error) {
     if (res.destroyed) return
+    if (error instanceof LookupFailure && error.status === 403) return fail(502, 'blocked')
     if (error instanceof HourlyLimit) return fail(429)
-    if (error instanceof LookupFailure) return fail(error.status, error.status === 429 ? 'rate' : undefined)
+    if (error instanceof LookupFailure) {
+      if (error.status !== 429) return fail(error.status)
+      return fail(429, error.provider === 'Etherscan' ? 'etherscan' : 'rate')
+    }
     if (error.name === 'TimeoutError' || /TIMEOUT|ETIMEDOUT/.test(error.cause?.code)) return fail(504)
     fail(502)
   }
@@ -510,7 +636,10 @@ export async function lookup(
     source = 'Blockscout'
     const page = await holdings(chainid, target, stop)
     details = page.items
-    fields = { 'ERC-20 持仓（本页）': String(details.length), 还有更多: page.more ? '是' : '否' }
+    if (page.total) {
+      source = 'PublicNode'
+      fields = { '仅预设代币（成功/总数）': details.length + '/' + page.total, 区块: page.block }
+    } else fields = { 'ERC-20 持仓（本页）': String(details.length), 还有更多: page.more ? '是' : '否' }
   } else if (kind === 'token' || kind === 'trend') {
     if (kind === 'trend' && !rpcNetworks[chainid]) throw new LookupFailure(422, '该网络不支持余额趋势')
     source = testTokenRpc[chainid] ? new URL(testTokenRpc[chainid]).hostname : 'PublicNode'
@@ -527,21 +656,15 @@ export async function lookup(
       )
       fields = { 起始余额: details[0].balance, 最新余额: details.at(-1).balance, 区块跨度: '64' }
     } else {
-      const call = (data) => rpc('eth_call', [{ to: token, data }, '0x' + head.toString(16)])
-      const [raw, precision] = await Promise.all([
-        call('0x70a08231' + target.slice(2).padStart(64, '0')),
-        call('0x313ce567'),
-      ])
-      if (!hash.test(raw) || !hash.test(precision) || number(precision) > 255n)
-        throw Error('代币余额或精度不可用')
+      const balance = await tokenBalance(rpc, head, target, token)
       fields = {
         币种:
           Object.entries(coins[chainid] ?? {}).find(
             ([, addr]) => addr.toLowerCase() === token.toLowerCase(),
           )?.[0] ?? 'ERC-20',
         代币合约: token,
-        余额: units(raw, Number(number(precision))),
-        精度: String(number(precision)),
+        余额: balance.amount,
+        精度: String(balance.decimals),
         区块: String(head),
       }
     }
@@ -668,7 +791,7 @@ export function apply(ctx) {
   ctx.tools.register({
     name: 'evmscan_lookup',
     description:
-      'Read public EVM data. erc721/erc1155: recent NFT transfers. holdings: first ERC20 page (Blockscout 1/10/8453/137/42161). token: balance for token contract. trend: 5 native balance samples over 64 blocks. token/trend: mainnets 1/10/56/137/8453/42161/43114 (PublicNode). token also supports all listed testnets via public testnet RPC. balance: native or chain-specific preset via coin. Testnet presets: ' +
+      'Read public EVM data. erc721/erc1155: recent NFT transfers. holdings: first ERC20 page (Blockscout 1/10/8453/137/42161). PublicNode fallback covers preset tokens only, including zero balances. Never infer total holdings from it. token: balance for token contract. trend: 5 native balance samples over 64 blocks. token/trend: mainnets 1/10/56/137/8453/42161/43114 (PublicNode). token also supports all listed testnets via public testnet RPC. balance: native or chain-specific preset via coin. Testnet presets: ' +
       Object.entries(coins)
         .filter(([id]) => testTokenRpc[id])
         .map(([id, c]) => id + ' ' + Object.keys(c).join('/'))
@@ -698,7 +821,7 @@ export function apply(ctx) {
         offset: { type: 'integer', description: 'Use nextOffset for source or ABI only' },
       },
     },
-    execute: lookup,
+    execute: sharedLookup,
     output: {
       schema: { type: 'object', properties: {}, additionalProperties: true },
       render: (_, value) => [{ type: 'text', text: JSON.stringify(value) }],

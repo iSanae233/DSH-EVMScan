@@ -102,6 +102,7 @@ window.__ModuleLoader__.load({
       精度: 'Decimals',
       'ERC-20 持仓（本页）': 'Holdings on page',
       还有更多: 'More results',
+      '仅预设代币（成功/总数）': 'Presets only (checked/total)',
       是: 'Yes',
       否: 'No',
       匹配调用: 'Matched call',
@@ -157,7 +158,12 @@ window.__ModuleLoader__.load({
         signal,
       })
       if (!r.ok) {
-        if (r.status === 429 && (await r.json()).reason !== 'rate') throw Error('hourly')
+        if (r.status === 502 && (await r.json().catch(() => null))?.reason === 'blocked')
+          throw Error('blocked')
+        if (r.status === 429) {
+          const reason = (await r.json()).reason
+          throw Error(reason === 'rate' ? '429' : reason === 'etherscan' ? 'etherscan' : 'hourly')
+        }
         throw Error(String(r.status))
       }
       return r.json()
@@ -969,10 +975,16 @@ window.__ModuleLoader__.load({
       }
       const retryMessages = {
         400: L('请检查地址、交易哈希或查询参数。', 'Check the address, transaction hash or parameters.'),
+        blocked: L(
+          'Blockscout 拒绝访问，预设代币也未能查询。请打开区块浏览器。',
+          'Blockscout denied access and preset balances are unavailable. Open the explorer.',
+        ),
+        502: L('数据源暂不可用，请稍后重试。', 'Provider unavailable. Try again later.'),
         hourly: L(
-          'Etherscan 本小时查询额度已用完，请稍后重试。',
+          'Etherscan 本小时额度已用完，请稍后重试。',
           'Etherscan hourly quota reached. Try again later.',
         ),
+        etherscan: L('Etherscan 限流，请稍后重试。', 'Etherscan rate limit reached. Try again later.'),
         429: L('请求过于频繁，请稍后重试。', 'Rate limit reached. Try again later.'),
         504: L('查询超时，请重试。', 'Request timed out. Try again.'),
         422: L('当前网络不支持此查询。', 'Query unavailable on this network.'),
@@ -1589,8 +1601,8 @@ window.__ModuleLoader__.load({
                   'small',
                   null,
                   L(
-                    '只显示第一页。若服务不可用，可在币种查询中输入合约。',
-                    'First page only. Alternatively, use Coin balance.',
+                    '仅显示首页。Blockscout 受限时尝试通过公共 RPC 查询预设代币。',
+                    'First page only. If Blockscout is blocked, public RPC may check preset tokens only.',
                   ),
                 )
               : null,
@@ -1675,6 +1687,12 @@ window.__ModuleLoader__.load({
                     L(
                       '查询失败，请核对输入和数据源。',
                       'Query failed. Check input and provider availability.',
+                    ),
+                  ['hourly', 'etherscan'].includes(v.reason) &&
+                    !catalog.keyed &&
+                    L(
+                      '可在 DSH 环境中配置 EVMSCAN_ETHERSCAN_KEY。',
+                      'Set EVMSCAN_ETHERSCAN_KEY in the DSH environment for a separate quota.',
                     ),
                   !['hourly', '400', '422', '404'].includes(v.reason) &&
                     h(
@@ -1808,6 +1826,15 @@ window.__ModuleLoader__.load({
                 h(Copy, { value: target, en }),
               ),
             ),
+        kind === 'holdings' &&
+          v.source === 'PublicNode' &&
+          h(
+            'div',
+            { role: 'status', style: { fontWeight: 600 } },
+            en
+              ? 'PublicNode · Preset balances only, including zeros. Other tokens are not checked.'
+              : 'PublicNode · 仅查询预设代币，含零余额。未检查其他代币。',
+          ),
         transfers
           ? h(TransferList, { v, en, key: chainid + kind + target })
           : h(

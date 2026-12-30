@@ -1,6 +1,6 @@
 # 开发与验证
 
-使用方法见 [中文说明](README_ZH.md)，版本变化见 [更新记录](CHANGELOG.md)。当前桌面验证环境为 macOS 上的 DeepSeek Harness 0.3.0-rc.3。支持范围以 [package.json](package.json) 的 `engines.dsh` 为准，声明的范围不代表每个版本都已实测。
+使用方法见 [中文说明](README_ZH.md)，版本变化见 [更新记录](CHANGELOG.md)。支持范围以 [package.json](package.json) 的 `engines.dsh` 为准，声明的范围不代表每个版本都已实测。
 
 ## 本地检查
 
@@ -20,6 +20,12 @@ npm run package
 ```
 
 安装测试使用 `dist/` 中的 `.tgz`。归档包含 README，单独更新说明也会改变安装包的校验值。
+
+## 宿主与数据源检查
+
+- DSH Compatibility 在 push、PR 或手动运行时，分别使用官方 CLI 0.3.0-rc.3 和 0.4.0-rc.2。打包后可运行 `DSH_BIN=/absolute/path/to/dsh bash tests/dsh-compat.sh`。脚本使用临时 HOME，启动本机回环 Web 服务，验证工具注册及无效输入拒绝，无需模型密钥。
+- Live API Tests 每周二 UTC 04:17 或手动运行。执行 `node --test tests/live.mjs` 会将 README 中的公开地址发送到真实数据源。主数据源不可用时，即使回退成功也会报告失败并打印预设覆盖率。该检查独立于发布流程。
+- 本地打包与自动发布使用相同的 `npm run package`。兼容性工作流独立运行，推送正式标签前应确认对应提交通过。
 
 ## GitHub Release 附件
 

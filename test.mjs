@@ -879,3 +879,102 @@ test('address book remains usable when local storage is blocked', () => {
     .props.onClick()
   assert.equal(field('公开地址 · 0x…').props.value, address)
 })
+
+test('tool shares work without sharing cancellation, mutated values or expired results', async (t) => {
+  let tool
+  apply({
+    tools: {
+      register(def) {
+        tool = def
+      },
+    },
+  })
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  mock(t, '1', '2', '3')
+  const args = { kind: 'balance', target: '0x' + 'c'.repeat(40) }
+  const ctrl = new AbortController()
+  const first = tool.execute(args, { signal: ctrl.signal })
+  const other = tool.execute(args)
+  ctrl.abort()
+  await assert.rejects(first, { name: 'AbortError' })
+  const result = await other
+  result.fields.原生余额 = 'mutated'
+  assert.notEqual((await tool.execute(args)).fields.原生余额, 'mutated')
+  assert.equal(fetch.mock.callCount(), 1)
+  await tool.execute({ ...args, chainid: '10' })
+  now += 10001
+  await tool.execute(args)
+  assert.equal(fetch.mock.callCount(), 3)
+})
+
+test('long Retry-After and failed requests do not suppress a later explicit retry', async (t) => {
+  let tool
+  apply({
+    tools: {
+      register(def) {
+        tool = def
+      },
+    },
+  })
+  const args = { kind: 'erc721', target: address }
+  const responses = [
+    new Response('', { status: 429, headers: { 'Retry-After': '60' } }),
+    Response.json({ id: 1, result: { structuredContent: { data: { ok: true, result: [] } } } }),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  await assert.rejects(tool.execute(args), { status: 429 })
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.deepEqual((await tool.execute(args)).details, [])
+})
+
+test('blocked holdings use one verified block and report missing presets without inventing zeros', async (t) => {
+  let failed = false
+  const blocks = new Set()
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('blockscout')) return new Response('', { status: 403 })
+    assert.equal(url, 'https://ethereum-rpc.publicnode.com')
+    const { method, params } = JSON.parse(init.body)
+    if (method === 'eth_chainId') return Response.json({ id: 1, result: '0x1' })
+    if (method === 'eth_blockNumber') return Response.json({ id: 1, result: '0x100' })
+    blocks.add(params[1])
+    if (failed || params[0].to === coins[1].USDT) return Response.json({ id: 1, result: '0x' })
+    return Response.json({
+      id: 1,
+      result: '0x' + (params[0].data === '0x313ce567' ? '6' : '0').padStart(64, '0'),
+    })
+  })
+  const args = { kind: 'holdings', target: address }
+  const result = await lookup(args)
+  assert.equal(result.source, 'PublicNode')
+  assert.equal(result.fields['仅预设代币（成功/总数）'], '4/5')
+  assert.deepEqual([...blocks], ['0x100'])
+  assert.equal(result.details.length, 4)
+  assert.ok(result.details.every((d) => d.symbol !== 'USDT' && d.amount === '0'))
+  failed = true
+  await assert.rejects(lookup(args), { status: 403 })
+})
+
+test('last caller cancellation stops the provider and a new query starts fresh', async (t) => {
+  let tool
+  apply({
+    tools: {
+      register(def) {
+        tool = def
+      },
+    },
+  })
+  const args = { kind: 'holdings', target: address, chainid: '10' }
+  let signal
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    if (signal) return Response.json({ items: [] })
+    signal = init.signal
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+  })
+  const ctrl = new AbortController()
+  const task = tool.execute(args, { signal: ctrl.signal })
+  ctrl.abort()
+  await assert.rejects(task, { name: 'AbortError' })
+  assert.equal(signal.aborted, true)
+  assert.deepEqual((await tool.execute(args)).details, [])
+})

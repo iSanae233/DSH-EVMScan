@@ -14,7 +14,7 @@ EVMScan 是 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-
 
 ## 安装
 
-已在 macOS 上使用 DSH Desktop 0.3.0-rc.3 实测。插件声明的兼容范围为 `>=0.3.0-rc.3 <0.4.0`。
+DSH 兼容范围为 `>=0.3.0-rc.3 <0.4.0 || >=0.4.0-rc.2 <0.5.0`。安装和工具注册测试覆盖 0.3.0-rc.3 与 0.4.0-rc.2。
 
 ### 安装最新版
 
@@ -96,6 +96,8 @@ npm run package
 展开查询框下方的 **查询说明**，可以查看数据会发送到哪些服务，以及当前的 Etherscan 模式。**Etherscan Keyless** 表示使用默认免密钥服务，**Etherscan API** 表示 DSH 已读取你配置的密钥。
 
 - **只输入公开地址和交易哈希。** 请勿输入私钥或助记词。EVMScan 无法签名或广播交易。
+- **持仓**默认显示 Blockscout 首页。访问受限时，PublicNode 仅查询预设代币，含零余额。请查看成功数量，其他资产需到区块浏览器核对。
+- 侧栏和对话工具合并同时发起的相同请求，成功结果仅在进程内存中复用最多 10 秒，最多 32 条。失败和部分持仓结果不缓存。
 - 查询会将地址、交易哈希等参数发送给 Etherscan、Blockscout 或公共 RPC。Etherscan 原生币余额查询失败时，部分网络会通过 PublicNode 重试。对话中的查询和结果可能保留在 DSH 历史及模型上下文中。
 - 遇到限流时，可以稍后重试或打开区块浏览器核对。查询失败不代表余额为零。如需使用自己的额度，在 DSH 宿主环境中设置 `EVMSCAN_ETHERSCAN_KEY` 并重启 DSH。请勿将密钥粘贴到对话中。
 

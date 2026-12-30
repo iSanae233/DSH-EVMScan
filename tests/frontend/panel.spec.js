@@ -61,6 +61,21 @@ const test = base.extend({
       if (chainid === '56' && calls.filter((c) => c.chainid === '56').length === 1)
         return route.fulfill({ status: 504, json: { error: 504 } })
       const [network, host] = networks[chainid]
+      if (kind === 'holdings') {
+        if (calls.length === 1) return route.fulfill({ status: 502, json: { reason: 'blocked' } })
+        return route.fulfill({
+          json: {
+            chainid,
+            network,
+            kind,
+            target,
+            source: 'PublicNode',
+            url: 'https://' + host + '/address/' + target,
+            fields: { '仅预设代币（成功/总数）': '1/5' },
+            details: [{ symbol: 'USDC', name: '', contract: address, amount: '0', raw: '0' }],
+          },
+        })
+      }
       const details =
         kind === 'erc721'
           ? [
@@ -228,4 +243,31 @@ test('keyboard saves a label without querying and Escape restores focus', async 
   await button(page, /我的账户/).press('Enter')
   await expect(book).toBeFocused()
   expect(app.calls).toHaveLength(0)
+})
+
+test('blocked holdings link to the explorer and show limited coverage after retry', async ({ page, app }) => {
+  await button(page, 'Coin balance').click()
+  await button(page, /^Holdings/).click()
+  await target(page).fill(address)
+  await button(page, 'Explore →').click()
+  await expect(page.getByRole('alert')).toContainText('Blockscout denied access')
+  await expect(page.getByRole('link', { name: /Open explorer/ })).toHaveAttribute(
+    'href',
+    'https://etherscan.io/address/' + address,
+  )
+  await button(page, 'Retry').click()
+  await expect(page.getByText(/PublicNode · Preset balances only/)).toBeVisible()
+  await expect(page.getByText('1/5', { exact: true })).toBeVisible()
+  await fits(page)
+})
+
+test('keyless quota gives guidance without asking for credentials', async ({ page, app }) => {
+  await page.route('**/api/evmscan/lookup', (route) =>
+    route.fulfill({ status: 429, json: { error: 429, reason: 'etherscan' } }),
+  )
+  await target(page).fill(address)
+  await button(page, 'Explore →').click()
+  await expect(page.getByRole('alert')).toContainText('Etherscan rate limit')
+  await expect(page.getByRole('alert')).toContainText('EVMSCAN_ETHERSCAN_KEY')
+  await fits(page)
 })
