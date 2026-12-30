@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: 24
       - run: npm run package
-      - name: Install pinned DSH CLI
-        run: npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}"
+      - name: Install pinned DSH CLI and pnpm
+        run: npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}" pnpm@11.25.0
       - name: Install plugin and verify tool registration
-        run: DSH_BIN="$RUNNER_TEMP/cli/node_modules/.bin/dsh" bash tests/dsh-compat.sh
+        run: PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH" bash tests/dsh-compat.sh
