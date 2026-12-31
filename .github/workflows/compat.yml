@@ -20,5 +20,7 @@ jobs:
       - run: npm run package
       - name: Install pinned DSH CLI and pnpm
         run: npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}" pnpm@11.25.0
+      - name: Validate all result kinds against the DSH schema validator
+        run: DSH_SCHEMA_MODULE="$RUNNER_TEMP/cli/node_modules/@deepseek-ai/dsh-tools/lib/index.js" node --test --test-name-pattern="v2 data keys" test.mjs
       - name: Install plugin and verify tool registration
         run: PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH" bash tests/dsh-compat.sh

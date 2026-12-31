@@ -83,10 +83,16 @@ npm test
 
 如已安装 Google Chrome，也可以跳过浏览器下载，在 macOS 或 Linux 上运行 `PW_CHANNEL=chrome npm test`。
 
-Playwright 挂载实际的 `client.js` 和 React 组件，模拟 DSH 插槽。网络目录由插件的本地接口生成，链上查询使用固定响应，不需要 API Key。测试覆盖 360、768、1100 像素宽度，检查键盘焦点、语言切换、地址簿、网络与币种偏好、单链重试和 NFT 筛选。正式 DSH 客户端和真实数据源仍需单独验证。
+Playwright 挂载实际的 `client.js` 和 React 组件，模拟 DSH 插槽。网络目录由插件的本地接口生成，链上查询使用固定响应，不需要 API Key。测试覆盖 360、390、768、1100 像素宽度，检查键盘焦点、语言切换、地址簿、网络与币种偏好、单链重试和 NFT 筛选。正式 DSH 客户端和真实数据源仍需单独验证。
 
 ## GitHub Actions
 
 [ci.yml](.github/workflows/ci.yml) 配置了 push、pull request 和手动触发。测试矩阵覆盖 Ubuntu、macOS、Windows 与 Node.js 24、26。Frontend Tests 与测试矩阵并行运行，失败时保留截图和 Playwright trace 7 天。两者全部通过后，Ubuntu 使用 Node.js 24 构建并上传名为 `dsh-evmscan` 的 artifact，其中包含安装包和 SHA256SUMS。分支推送、PR 和手动运行不会创建 Release。只有匹配包版本的正式标签推送会进入有写权限的发布任务。所有任务均不发布到 npm。
 
 DSH 参考资料：[组合包开发](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/develop/basic/publish.zh.md) · [工具和客户端展示接口](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cookbook/adding-a-tool.zh.md)
+
+## v2 结果契约
+
+两版 DSH 兼容性任务的 `DSH_SCHEMA_MODULE` 指向对应 CLI 的 `@deepseek-ai/dsh-tools/lib/index.js`。测试用宿主的 `validateJsonSchemaValue` 校验十种结果。普通 `npm test` 只需 Node.js，检查同一组键、类型样例、凭据隔离和缓存行为。兼容性探针通过临时用户补丁关闭 RPC，确认趋势请求在发出前返回 422。
+
+用 `gpt-tokenizer@3.4.0` 的 `o200k_base` 对未发布的 1.7.3 与 1.8.0 比较。主描述由 336 降至 74 tokens，`JSON.stringify({description,parameters})` 由 1079 降至 389。单独序列化的输出 schema 由 14 增至 1445。此度量仅供比较，不能推算 DeepSeek 模型实际计费或整个请求的长度。

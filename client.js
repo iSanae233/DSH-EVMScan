@@ -117,6 +117,26 @@ window.__ModuleLoader__.load({
     function displayAmount(value) {
       return value.replace(/^\d{4,80}(?=[. ]|$)/, (digits) => digits.replace(/\B(?=(\d{3})+$)/g, ','))
     }
+    const warningReasons = {
+      code: ['账户类型', 'Account type'],
+      receipt: ['交易回执', 'Receipt'],
+      history: ['交易历史', 'History'],
+      hourly: ['小时额度已用完', 'hourly quota reached'],
+      timeout: ['超时', 'timed out'],
+      rate: ['请求过于频繁', 'rate limited'],
+      unsupported: ['不支持', 'unsupported'],
+      blocked: ['拒绝访问', 'access denied'],
+    }
+    function warningText(w, en) {
+      const label =
+        w?.method === 'eth_getCode' ? 'code' : w?.method === 'get_transaction_receipt' ? 'receipt' : 'history'
+      const reason = w?.code === 'etherscan' ? 'rate' : w?.code
+      return [
+        text(en, 'warning' + label),
+        String(w?.provider ?? '').slice(0, 80),
+        Object.hasOwn(warningReasons, reason) ? text(en, 'warning' + reason) : text(en, 'unavailable'),
+      ].join(' · ')
+    }
     function fieldValue(key, value, en) {
       if (
         [
@@ -131,23 +151,21 @@ window.__ModuleLoader__.load({
         ].includes(key)
       )
         return displayAmount(value)
-      if (en && key === '调用选择器' && value === '无') return 'None'
-      if (!en) return value
-      if (key === '接收方' && value === '创建合约') return 'Contract creation'
-      if (key === '合约' && value === '未命名') return 'Unnamed'
-      if (key === '部分数据缺失') return 'Some data is unavailable. Try again later.'
+      if (key === '调用选择器' && value === '无') return text(en, 'none')
+      if (key === '接收方' && value === '创建合约') return text(en, 'creationLabel')
+      if (key === '合约' && value === '未命名') return text(en, 'unnamed')
+      if (key === '部分数据缺失') return text(en, 'partial')
       return ['状态', '源码', '还有更多', '最近普通交易'].includes(key) ? translate(value, en) : value
     }
-    function translate(text, en) {
-      return en && typeof text === 'string'
-        ? Object.hasOwn(english, text)
-          ? english[text]
-          : text
-              .replace(/^最近 (ERC-\d+) 转账$/, 'Recent $1 transfers')
-              .replace('转入', 'In')
-              .replace('转出', 'Out')
-              .replace('自转', 'Self')
-        : text
+    function translate(label, en) {
+      if (Object.hasOwn(english, label)) return text(en, 'field' + label)
+      return en && typeof label === 'string'
+        ? label
+            .replace(/^最近 (ERC-\d+) 转账$/, 'Recent $1 transfers')
+            .replace('转入', 'In')
+            .replace('转出', 'Out')
+            .replace('自转', 'Self')
+        : label
     }
     async function request(args, signal) {
       const r = await fetch(new URL('api/evmscan/lookup', document.baseURI).pathname, {
@@ -158,18 +176,19 @@ window.__ModuleLoader__.load({
         signal,
       })
       if (!r.ok) {
-        if (r.status === 502 && (await r.json().catch(() => null))?.reason === 'blocked')
-          throw Error('blocked')
-        if (r.status === 429) {
-          const reason = (await r.json()).reason
-          throw Error(reason === 'rate' ? '429' : reason === 'etherscan' ? 'etherscan' : 'hourly')
-        }
+        const reason = (await r.json().catch(() => null))?.reason
+        if (r.status === 502 && reason === 'blocked') throw Error('blocked')
+        if (r.status === 429 && ['hourly', 'etherscan'].includes(reason)) throw Error(reason)
         throw Error(String(r.status))
       }
       return r.json()
     }
     const short = (s) => s.slice(0, 8) + '…' + s.slice(-6)
-    const box = { border: '1px solid #8885', borderRadius: 10, padding: 14 }
+    const accent = 'var(--dsw-alias-button-primary-fill, #176555)'
+    const onAccent = 'var(--dsw-alias-label-primary-inverted, white)'
+    const positive = 'var(--dsw-alias-state-success-primary, #15836d)'
+    const divider = '1px solid var(--dsw-alias-border-l2, #8885)'
+    const box = { border: divider, borderRadius: 10, padding: 14 }
     const row = { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }
     const input = {
       ...box,
@@ -180,13 +199,13 @@ window.__ModuleLoader__.load({
       minWidth: 0,
       maxWidth: '100%',
     }
-    const action = { ...input, background: '#176555', color: 'white', cursor: 'pointer', fontWeight: 600 }
+    const action = { ...input, background: accent, color: onAccent, cursor: 'pointer', fontWeight: 600 }
     const transferKinds = ['transfers', 'erc721', 'erc1155']
     const compactId = (id) => (id.length > 16 ? id.slice(0, 6) + '…' + id.slice(-6) : id)
     const smallButton = { ...input, fontSize: 12, padding: '5px 9px', cursor: 'pointer' }
     function Copy({ value, en, field }) {
       const [feedback, setFeedback] = useState('')
-      const label = en ? 'Copy' : '复制'
+      const label = text(en, 'copy')
       return h(
         'button',
         {
@@ -202,20 +221,12 @@ window.__ModuleLoader__.load({
             }
           },
         },
-        feedback === value
-          ? en
-            ? 'Copied'
-            : '已复制'
-          : feedback === '!' + value
-            ? en
-              ? 'Copy manually'
-              : '请手动复制'
-            : label,
+        feedback === value ? text(en, 'copied') : feedback === '!' + value ? text(en, 'copyManually') : label,
       )
     }
     function localTime(time, en) {
       if (typeof time === 'object' || !/^\d{1,11}$/.test(time) || Number(time) === 0)
-        return en ? 'Unknown time' : '时间未知'
+        return text(en, 'unknownTime')
       const date = new Date(Number(time) * 1000)
       return h(
         'time',
@@ -231,7 +242,6 @@ window.__ModuleLoader__.load({
       )
     }
     function TransferList({ v, en }) {
-      const L = (zh, eng) => (en ? eng : zh)
       const [filter, setFilter] = useState('all')
       const [search, setSearch] = useState('')
       const [hide, setHide] = useState(false)
@@ -239,10 +249,10 @@ window.__ModuleLoader__.load({
       const target = v.target.toLowerCase()
       const nft = v.kind !== 'transfers'
       const labels = {
-        all: L('全部', 'All'),
-        in: L('转入', 'In'),
-        out: L('转出', 'Out'),
-        self: L('自转', 'Self'),
+        all: text(en, 'all'),
+        in: text(en, 'in'),
+        out: text(en, 'out'),
+        self: text(en, 'self'),
       }
       const zero = '0x' + '0'.repeat(40)
       const muted = { fontSize: 12, opacity: 0.76 }
@@ -270,15 +280,7 @@ window.__ModuleLoader__.load({
                   x?.toLowerCase().includes(q),
                 ))),
       )
-      if (!items.length)
-        return h(
-          'p',
-          { role: 'status' },
-          L(
-            '该网络上没有查到转账记录。请核对地址和网络。',
-            'No transfers found. Check the address and network.',
-          ),
-        )
+      if (!items.length) return h('p', { role: 'status' }, text(en, 'noTransfersFoundCheckTheAddress'))
       const link = (path, text, title) =>
         h(
           'a',
@@ -322,9 +324,7 @@ window.__ModuleLoader__.load({
                 onClick: () => setFilter(key),
                 style: {
                   ...smallButton,
-                  ...(filter === key
-                    ? { background: '#176555', color: 'white', borderColor: '#228878' }
-                    : {}),
+                  ...(filter === key ? { background: accent, color: onAccent, borderColor: accent } : {}),
                   fontSize: 13,
                   padding: '6px 11px',
                 },
@@ -343,10 +343,8 @@ window.__ModuleLoader__.load({
               maxWidth: 320,
               marginLeft: 'auto',
             },
-            placeholder: nft
-              ? L('搜索名称、编号、地址或哈希', 'Name, ID, address or hash')
-              : L('搜索币种、地址或哈希', 'Token, address or hash'),
-            'aria-label': L('搜索转账记录', 'Search transfers'),
+            placeholder: nft ? text(en, 'nameIdAddressOrHash') : text(en, 'tokenAddressOrHash'),
+            'aria-label': text(en, 'searchTransfers'),
             onChange: (e) => setSearch(e.target.value),
           }),
         ),
@@ -356,24 +354,23 @@ window.__ModuleLoader__.load({
           h(
             'span',
             { role: 'status', style: { opacity: 0.78 } },
-            L(
-              '最近 ' + items.length + ' 条，显示 ' + visible.length + ' 条 · 本地时间',
-              'Showing ' + visible.length + ' of the latest ' + items.length + ' · Local time',
-            ),
+            text(en, 'showingShownOfTheLatestTotal')
+              .replace('%shown', visible.length)
+              .replace('%total', items.length),
           ),
           flagged > 0 &&
             h(
               'label',
               { style: { ...row, gap: 5, cursor: 'pointer' } },
               h('input', { type: 'checkbox', checked: hide, onChange: (e) => setHide(e.target.checked) }),
-              L('隐藏疑似推广', 'Hide possible promotions') + ' (' + flagged + ')',
+              text(en, 'hidePossiblePromotions') + ' (' + flagged + ')',
             ),
         ),
         visible.length === 0 &&
           h(
             'div',
             { style: { ...row, padding: '16px 0' } },
-            L('没有符合条件的记录', 'No matching transfers'),
+            text(en, 'noMatchingTransfers'),
             h(
               'button',
               {
@@ -385,28 +382,27 @@ window.__ModuleLoader__.load({
                   setHide(false)
                 },
               },
-              L('清除筛选', 'Reset filters'),
+              text(en, 'resetFilters'),
             ),
           ),
         ...visible.map(({ t, i, dir, other, promo }) => {
           const mint = nft && t.from.toLowerCase() === zero,
             burn = nft && t.to.toLowerCase() === zero
-          const flow = mint ? L('铸造', 'Mint') : burn ? L('销毁', 'Burn') : labels[dir]
+          const flow = mint ? text(en, 'mint') : burn ? text(en, 'burn') : labels[dir]
           const peer =
-            mint || burn
-              ? L('零地址', 'Zero address')
-              : dir === 'self'
-                ? L('同一地址', 'Same address')
-                : short(other)
-          const tone = dir === 'in' ? '#159775' : dir === 'out' ? '#d97735' : '#8175d9'
+            mint || burn ? text(en, 'zeroAddress') : dir === 'self' ? text(en, 'sameAddress') : short(other)
+          const tone =
+            dir === 'in'
+              ? positive
+              : dir === 'out'
+                ? 'var(--dsw-alias-state-warn-primary, #d97735)'
+                : 'var(--dsw-alias-brand-text, #8175d9)'
           const stamp = localTime(t.timeStamp, en)
-          const symbol = promo
-            ? L('疑似推广', 'Possible promotion')
-            : t.symbol.trim() || L('未命名资产', 'Unnamed asset')
-          const amount = displayAmount(t.amount ?? t.raw + L(' 原始单位', ' raw'))
+          const symbol = promo ? text(en, 'possiblePromotion') : t.symbol.trim() || text(en, 'unnamedAsset')
+          const amount = displayAmount(t.amount ?? t.raw + text(en, 'raw'))
           return h(
             'details',
-            { key: t.hash + ':' + i, style: { borderTop: '1px solid #8884' } },
+            { key: t.hash + ':' + i, style: { borderTop: divider } },
             h(
               'summary',
               {
@@ -427,7 +423,7 @@ window.__ModuleLoader__.load({
                     justifyItems: 'center',
                     alignContent: 'center',
                     gap: 1,
-                    background: tone + '19',
+                    background: 'color-mix(in srgb, ' + tone + ' 10%, transparent)',
                     borderRadius: 10,
                     minWidth: 52,
                     padding: '5px 2px',
@@ -481,7 +477,7 @@ window.__ModuleLoader__.load({
                   h(
                     'span',
                     { style: muted },
-                    L('合约 ', 'Contract '),
+                    text(en, 'contract'),
                     h('code', { title: t.contract }, short(t.contract)),
                   ),
                 ),
@@ -499,7 +495,7 @@ window.__ModuleLoader__.load({
                   h(
                     'span',
                     { title: other },
-                    dir === 'self' ? '' : dir === 'in' ? L('来自 ', 'From ') : L('发往 ', 'To '),
+                    dir === 'self' ? '' : dir === 'in' ? text(en, 'from') : text(en, 'to'),
                     peer,
                   ),
                   h('span', { style: muted }, stamp),
@@ -508,7 +504,7 @@ window.__ModuleLoader__.load({
               h(
                 'span',
                 { style: { fontSize: 12, opacity: 0.78, whiteSpace: 'nowrap' } },
-                L('详情', 'Details'),
+                text(en, 'details'),
               ),
             ),
             h(
@@ -517,32 +513,20 @@ window.__ModuleLoader__.load({
                 style: {
                   display: 'grid',
                   gap: 9,
-                  background: '#8881',
+                  background: 'var(--dsw-alias-bg-layer-2, #8881)',
                   borderRadius: 9,
                   padding: 12,
                   marginBottom: 12,
                 },
               },
               promo &&
-                h(
-                  'span',
-                  null,
-                  L(
-                    '链上符号含疑似推广内容，请核对合约。',
-                    'Potential promotion in token symbol. Verify the contract. ',
-                  ),
-                  h('bdi', null, t.symbol),
-                ),
+                h('span', null, text(en, 'potentialPromotionInTokenSymbolVerify'), h('bdi', null, t.symbol)),
               nft && field('Token ID', t.tokenId),
-              field(L('合约', 'Contract'), t.contract, '/address/' + t.contract),
-              field(L('发送方', 'From'), t.from, '/address/' + t.from),
-              field(L('接收方', 'To'), t.to, '/address/' + t.to),
-              field(L('交易哈希', 'Tx hash'), t.hash, '/tx/' + t.hash),
-              link(
-                '/tx/' + t.hash,
-                L('在区块浏览器中查看交易 ↗', 'View transaction in explorer ↗'),
-                t.hash,
-              ),
+              field(text(en, 'contractLabel'), t.contract, '/address/' + t.contract),
+              field(text(en, 'senderLabel'), t.from, '/address/' + t.from),
+              field(text(en, 'recipientLabel'), t.to, '/address/' + t.to),
+              field(text(en, 'txHash'), t.hash, '/tx/' + t.hash),
+              link('/tx/' + t.hash, text(en, 'viewTransactionInExplorer'), t.hash),
             ),
           )
         }),
@@ -550,8 +534,30 @@ window.__ModuleLoader__.load({
     }
 
     function Chart({ v, en }) {
-      if (!Array.isArray(v.details)) return null
-      if (!v.details.length) return h('small', { role: 'status' }, en ? 'No records found.' : '未查到记录。')
+      if (!Array.isArray(v.details) || v.details.length > 50) return null
+      const addr = (x) => typeof x === 'string' && /^0x[0-9a-f]{40}$/i.test(x)
+      if (v.kind === 'trend' && v.details.length !== 5) return null
+      if (
+        !v.details.every(
+          (d) =>
+            d &&
+            (v.kind === 'trend'
+              ? typeof d.wei === 'string' &&
+                /^\d{1,80}$/.test(d.wei) &&
+                typeof d.block === 'string' &&
+                typeof d.balance === 'string'
+              : v.kind === 'holdings'
+                ? addr(d.contract) &&
+                  [d.symbol, d.name, d.amount ?? d.raw].every((x) => typeof x === 'string')
+                : addr(d.from) &&
+                  (d.to === null || addr(d.to)) &&
+                  typeof d.hash === 'string' &&
+                  /^0x[0-9a-f]{64}$/i.test(d.hash) &&
+                  typeof d.attemptedValue === 'string'),
+        )
+      )
+        return null
+      if (!v.details.length) return h('small', { role: 'status' }, text(en, 'noRecordsFound'))
       if (v.kind === 'trend') {
         const data = v.details.map((d) => BigInt(d.wei))
         const low = data.reduce((a, b) => (a < b ? a : b)),
@@ -563,12 +569,12 @@ window.__ModuleLoader__.load({
         return h(
           'figure',
           { style: box },
-          h('figcaption', null, en ? 'Native balance by block' : '原生余额 · 按区块采样'),
+          h('figcaption', null, text(en, 'nativeBalanceByBlock')),
           h(
             'svg',
             { viewBox: '0 0 460 120', style: { width: '100%', maxHeight: 180 }, 'aria-hidden': true },
-            h('polyline', { points: points.join(' '), stroke: '#279c85', strokeWidth: 3, fill: 'none' }),
-            ...points.map(([cx, cy], i) => h('circle', { key: i, cx, cy, r: 4, fill: '#279c85' })),
+            h('polyline', { points: points.join(' '), stroke: positive, strokeWidth: 3, fill: 'none' }),
+            ...points.map(([cx, cy], i) => h('circle', { key: i, cx, cy, r: 4, fill: positive })),
           ),
           ...v.details.map((d) =>
             h(
@@ -601,22 +607,20 @@ window.__ModuleLoader__.load({
                 short(d.contract),
               ),
               h(Copy, { value: d.contract, en }),
-              displayAmount(d.amount ?? d.raw + (en ? ' raw' : ' 原始单位')),
+              displayAmount(d.amount ?? d.raw + text(en, 'raw')),
             ),
           ),
         )
       return h(
         'div',
         { style: box },
-        h('strong', null, en ? 'Activity · sender → recipient' : '交易关系 · 发送方 → 接收方'),
+        h('strong', null, text(en, 'activitySenderRecipient')),
         ...v.details.map((t, i) => {
           const node = (addr) =>
             !addr
-              ? en
-                ? 'Creation'
-                : '创建合约'
+              ? text(en, 'creation')
               : addr.toLowerCase() === v.target.toLowerCase()
-                ? h('b', { style: { color: '#279c85' } }, en ? 'This address' : '当前地址')
+                ? h('b', { style: { color: positive } }, text(en, 'thisAddress'))
                 : h(
                     'a',
                     {
@@ -629,7 +633,7 @@ window.__ModuleLoader__.load({
                   )
           return h(
             'div',
-            { key: i, style: { ...row, borderTop: '1px solid #8883', padding: '10px 0' } },
+            { key: i, style: { ...row, borderTop: divider, padding: '10px 0' } },
             h('small', { style: { opacity: 0.75 } }, localTime(t.timeStamp, en)),
             node(t.from),
             '→',
@@ -688,27 +692,214 @@ window.__ModuleLoader__.load({
       97: 'bsc 币安',
       11155111: 'ethereum eth 以太坊',
     }
-    const languageKey = 'dsh-evmscan.language'
-    let preference = 'auto'
-    try {
-      const saved = window.localStorage?.getItem(languageKey)
-      if (saved === 'en' || saved === 'zh') preference = saved
-    } catch {
-      // Storage may be disabled in the host.
+    const messages = {
+      keyUnavailable: ['Etherscan 凭据暂不可用', 'Etherscan credential unavailable'],
+      none: ['无', 'None'],
+      creationLabel: ['创建合约', 'Contract creation'],
+      unnamed: ['未命名', 'Unnamed'],
+      partial: ['部分数据暂不可用，请稍后重试。', 'Some data is unavailable. Try again later.'],
+      all: ['全部', 'All'],
+      in: ['转入', 'In'],
+      out: ['转出', 'Out'],
+      self: ['自转', 'Self'],
+      noTransfersFoundCheckTheAddress: [
+        '该网络上没有查到转账记录。请核对地址和网络。',
+        'No transfers found. Check the address and network.',
+      ],
+      nameIdAddressOrHash: ['搜索名称、编号、地址或哈希', 'Name, ID, address or hash'],
+      tokenAddressOrHash: ['搜索币种、地址或哈希', 'Token, address or hash'],
+      searchTransfers: ['搜索转账记录', 'Search transfers'],
+      hidePossiblePromotions: ['隐藏疑似推广', 'Hide possible promotions'],
+      noMatchingTransfers: ['没有符合条件的记录', 'No matching transfers'],
+      resetFilters: ['清除筛选', 'Reset filters'],
+      mint: ['铸造', 'Mint'],
+      burn: ['销毁', 'Burn'],
+      zeroAddress: ['零地址', 'Zero address'],
+      sameAddress: ['同一地址', 'Same address'],
+      possiblePromotion: ['疑似推广', 'Possible promotion'],
+      unnamedAsset: ['未命名资产', 'Unnamed asset'],
+      raw: [' 原始单位', ' raw'],
+      contract: ['合约 ', 'Contract '],
+      from: ['来自 ', 'From '],
+      to: ['发往 ', 'To '],
+      details: ['详情', 'Details'],
+      potentialPromotionInTokenSymbolVerify: [
+        '链上符号含疑似推广内容，请核对合约。',
+        'Potential promotion in token symbol. Verify the contract. ',
+      ],
+      contractLabel: ['合约', 'Contract'],
+      senderLabel: ['发送方', 'From'],
+      recipientLabel: ['接收方', 'To'],
+      txHash: ['交易哈希', 'Tx hash'],
+      viewTransactionInExplorer: ['在区块浏览器中查看交易 ↗', 'View transaction in explorer ↗'],
+      followDsh: ['跟随 DSH', 'Follow DSH'],
+      customErc20: ['自定义 ERC-20', 'Custom ERC-20'],
+      testnetNative: [' · 测试网原生币', ' · Testnet native'],
+      native: [' · 原生币', ' · Native'],
+      testToken: [' · 测试币', ' · Test token'],
+      requestMethodNotSupported: ['请求方式不支持。', 'Request method not supported.'],
+      requestTooLargeCheckYourInput: ['请求内容过长，请检查输入。', 'Request too large. Check your input.'],
+      unsupportedRequestFormatCheckYourPlugin: [
+        '请求格式不支持，请检查插件版本。',
+        'Unsupported request format. Check your plugin version.',
+      ],
+      checkTheAddressTransactionHashOr: [
+        '请检查地址、交易哈希或查询参数。',
+        'Check the address, transaction hash or parameters.',
+      ],
+      blockscoutDeniedAccessAndPresetBalances: [
+        'Blockscout 拒绝访问，预设代币也未能查询。请打开区块浏览器。',
+        'Blockscout denied access and preset balances are unavailable. Open the explorer.',
+      ],
+      providerUnavailableTryAgainLater: [
+        '数据源暂不可用，请稍后重试。',
+        'Provider unavailable. Try again later.',
+      ],
+      etherscanHourlyQuotaReachedTryAgain: [
+        'Etherscan 本小时额度已用完，请稍后重试。',
+        'Etherscan hourly quota reached. Try again later.',
+      ],
+      etherscanRateLimitReachedTryAgain: [
+        'Etherscan 限流，请稍后重试。',
+        'Etherscan rate limit reached. Try again later.',
+      ],
+      rateLimitReachedTryAgainLater: ['请求过于频繁，请稍后重试。', 'Rate limit reached. Try again later.'],
+      requestTimedOutTryAgain: ['查询超时，请重试。', 'Request timed out. Try again.'],
+      queryUnavailableOnThisNetwork: ['当前网络不支持此查询。', 'Query unavailable on this network.'],
+      transactionNotFoundCheckTheNetwork: [
+        '未找到交易，请核对网络和哈希。',
+        'Transaction not found. Check the network and hash.',
+      ],
+      unsave: ['取消收藏', 'Unsave'],
+      remove: ['删除', 'Remove'],
+      language: ['界面语言', 'Language'],
+      publicTransactionHash: ['公开交易哈希', 'Public transaction hash'],
+      publicAddress0X: ['公开地址 · 0x…', 'Public address · 0x…'],
+      addresses: ['地址簿', 'Addresses'],
+      favorites: ['我的收藏', 'Favorites'],
+      storedLocally: ['仅保存在本机', 'Stored locally'],
+      labelOptional: ['备注（可选）', 'Label (optional)'],
+      addressLabel: ['地址备注', 'Address label'],
+      saveLabel: ['保存备注', 'Save label'],
+      saveAddress: ['收藏地址', 'Save address'],
+      enterAPublicAddressToSave: ['输入完整公开地址后可收藏。', 'Enter a public address to save it.'],
+      rememberLast10Addresses: ['记录最近 10 个地址', 'Remember last 10 addresses'],
+      clearHistory: ['清空记录', 'Clear history'],
+      turningThisOffClearsHistoryAnd: [
+        '关闭后清空记录，保留收藏。',
+        'Turning this off clears history and keeps favorites.',
+      ],
+      queryType: ['查询类型', 'Query type'],
+      mainnet: ['主网', 'Mainnet'],
+      testnet: ['测试网', 'Testnet'],
+      networkAliasOrChainId: ['搜索网络名称、简称或 Chain ID', 'Network, alias or chain ID'],
+      searchNetworks: ['搜索网络', 'Search networks'],
+      less: ['收起', 'Less'],
+      noMatchInThisGroup: ['当前分组无匹配网络', 'No match in this group'],
+      select24Networks: ['选择 2–4 条链', 'Select 2–4 networks'],
+      selected: ['已选', 'Selected'],
+      unpin: ['取消置顶', 'Unpin'],
+      pinNetwork: ['置顶网络', 'Pin network'],
+      coin: ['币种', 'Coin'],
+      chooseCoin: ['选择币种', 'Choose coin'],
+      resetToNative: ['恢复默认原生币', 'Reset to native'],
+      setDefault: ['设为默认', 'Set default'],
+      erc20Contract: ['ERC-20 合约地址', 'ERC-20 contract'],
+      testnetRpc: ['测试网 RPC · ', 'Testnet RPC · '],
+      onlyPresetTokensOnThisNetwork: [
+        '仅查询本网络的预设代币。',
+        'Only preset tokens on this network are checked.',
+      ],
+      firstPageOnlyIfBlockscoutIs: [
+        '仅显示首页。Blockscout 受限时尝试通过公共 RPC 查询预设代币。',
+        'First page only. If Blockscout is blocked, public RPC may check preset tokens only.',
+      ],
+      neverEnterPrivateKeys: ['请勿输入私钥', 'Never enter private keys'],
+      cancel: ['取消', 'Cancel'],
+      explore: ['查询 →', 'Explore →'],
+      queryDetails: ['查询说明', 'Query details'],
+      readOnly: ['只读查询', 'Read only'],
+      queriesSendAddressesOrTransactionHashes: [
+        '地址或交易哈希会发送至 Etherscan、Blockscout 或公共 RPC。同名代币请核对合约地址。',
+        'Queries send addresses or transaction hashes to Etherscan, Blockscout or a public RPC. Verify the contract address when tokens share a symbol.',
+      ],
+      localStorageUnavailableChangesAreTemporary: [
+        '本地存储不可用，本次更改未持久保存。',
+        'Local storage unavailable. Changes are temporary.',
+      ],
+      networkListUnavailableCheckTheDsh: [
+        '未能加载网络目录，请检查 DSH 连接。',
+        'Network list unavailable. Check the DSH connection.',
+      ],
+      retry: ['重试', 'Retry'],
+      loading: ['加载中', 'Loading'],
+      querying: ['正在查询…', 'Querying…'],
+      loadingNetworks: ['正在加载网络…', 'Loading networks…'],
+      queryFailedCheckInputAndProvider: [
+        '查询失败，请核对输入和数据源。',
+        'Query failed. Check input and provider availability.',
+      ],
+      setEvmscanEtherscanKeyInThe: [
+        '可在 DSH 环境中配置 EVMSCAN_ETHERSCAN_KEY。',
+        'Set EVMSCAN_ETHERSCAN_KEY in the DSH environment for a separate quota.',
+      ],
+      openExplorer: ['打开区块浏览器 ↗', 'Open explorer ↗'],
+      unavailable: ['暂不可用', 'unavailable'],
+      copy: ['复制', 'Copy'],
+      copied: ['已复制', 'Copied'],
+      copyManually: ['请手动复制', 'Copy manually'],
+      unknownTime: ['时间未知', 'Unknown time'],
+      noRecordsFound: ['未查到记录。', 'No records found.'],
+      nativeBalanceByBlock: ['原生余额 · 按区块采样', 'Native balance by block'],
+      activitySenderRecipient: ['交易关系 · 发送方 → 接收方', 'Activity · sender → recipient'],
+      creation: ['创建合约', 'Creation'],
+      thisAddress: ['当前地址', 'This address'],
+      dshEvmscanLoading: ['DSH EVMScan · 正在查询…', 'DSH EVMScan · Loading…'],
+      dshEvmscanNoData: ['DSH EVMScan · 暂无数据', 'DSH EVMScan · No data'],
+      eoaEip7702Delegation: ['EOA · EIP-7702 委托', 'EOA · EIP-7702 delegation'],
+      noBytecode: ['无字节码', 'No bytecode'],
+      contractCode: ['合约代码', 'Contract code'],
+      delegate: ['委托目标 ', 'Delegate '],
+      presetBalancesOnlyIncludingZerosOther: [
+        ' · 仅查询预设代币，含零余额。未检查其他代币。',
+        ' · Preset balances only, including zeros. Other tokens are not checked.',
+      ],
+      previewOmittedOpenDetailsForAll: [
+        '预览过长，请展开详情查看全部记录。',
+        'Preview omitted. Open details for all records.',
+      ],
+      cached: ['缓存 · ', 'Cached · '],
+      fetched: ['查询于 · ', 'Fetched · '],
+      resultDetails: [' · 查询详情', ' · Details'],
+      showingShownOfTheLatestTotal: [
+        '最近 %total 条，显示 %shown 条 · 本地时间',
+        'Showing %shown of the latest %total · Local time',
+      ],
     }
+    for (const [id, pair] of Object.entries(warningReasons)) messages['warning' + id] = pair
+    for (const [zh, en] of Object.entries(english)) messages['field' + zh] = [zh, en]
+    for (const [id, pair] of Object.entries(modes)) messages['mode' + id] = pair
+    for (const [id, pair] of Object.entries(hints)) messages['hint' + id] = pair
+    function dictionary(index) {
+      return Object.fromEntries(Object.entries(messages).map(([key, pair]) => [key, pair[index]]))
+    }
+    function text(en, key) {
+      if (preference === 'auto' && translateHost && /^(zh|en)(-|$)/i.test(locale.getSnapshot().active))
+        return translateHost(key)
+      return messages[key][+en]
+    }
+    const languageKey = 'dsh-evmscan.language'
+    let locale,
+      preference = 'auto',
+      translateHost
     const listeners = new Set()
     const notify = () => listeners.forEach((update) => update())
-    let observer
     function subscribe(update) {
-      if (!listeners.size) {
-        // DSH mirrors its active locale to the root lang attribute.
-        observer = new MutationObserver(notify)
-        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
-      }
       listeners.add(update)
+      const stop = locale?.subscribe?.(update)
       return () => {
         listeners.delete(update)
-        if (!listeners.size) observer.disconnect()
+        stop?.()
       }
     }
     function selectLanguage(value) {
@@ -723,7 +914,7 @@ window.__ModuleLoader__.load({
     }
     function languageSnapshot() {
       if (preference !== 'auto') return preference
-      const lang = globalThis.document?.documentElement?.lang || globalThis.navigator?.language || 'zh'
+      const lang = locale?.getSnapshot?.()?.active || globalThis.navigator?.language || 'zh'
       return /^zh(?:[-_]|$)/i.test(lang) ? 'auto-zh' : 'auto-en'
     }
     function useLanguage() {
@@ -759,7 +950,6 @@ window.__ModuleLoader__.load({
     function Panel() {
       const language = useLanguage()
       const en = language.endsWith('en')
-      const L = (cn, eng) => (en ? eng : cn)
       const [catalog, setCatalog] = useState(null),
         [kind, setKind] = useState('balance'),
         [id, setId] = useState('1')
@@ -814,7 +1004,7 @@ window.__ModuleLoader__.load({
         return Object.hasOwn(catalog?.coins?.[n] ?? {}, key) ? key : 'native'
       }
       const selectedLanguage = language.startsWith('auto-') ? 'auto' : language
-      const labels = { auto: L('跟随 DSH', 'Follow DSH'), en: 'English', zh: '中文' }
+      const labels = { auto: text(en, 'followDsh'), en: 'English', zh: '中文' }
       const active = useRef(null)
       useEffect(() => {
         const controller = new AbortController()
@@ -832,7 +1022,8 @@ window.__ModuleLoader__.load({
         }
       }, [reload])
       const networks = catalog?.networks ?? {}
-      const pick = kind === 'holdings' ? catalog?.scouts : kind === 'trend' ? catalog?.rpc : null
+      const holdingsIds = catalog?.holdings ?? catalog?.scouts
+      const pick = kind === 'holdings' ? holdingsIds : kind === 'trend' ? catalog?.rpc : null
       const compare = kind === 'compare'
       const list = Object.keys(networks).filter(
         (n) => networks[n][0].endsWith('Testnet') === testnet && (!pick || pick.includes(n)),
@@ -859,16 +1050,10 @@ window.__ModuleLoader__.load({
         ...(endpoint || catalog?.rpc.includes(id) ? ['custom'] : []),
       ]
       function coinLabel(key) {
-        if (key === 'custom') return L('自定义 ERC-20', 'Custom ERC-20')
+        if (key === 'custom') return text(en, 'customErc20')
         if (key === 'native')
-          return (
-            (networks[id]?.[2] ?? '') +
-            (testnet ? L(' · 测试网原生币', ' · Testnet native') : L(' · 原生币', ' · Native'))
-          )
-        return (
-          key +
-          (testnet ? L(' · 测试币', ' · Test token') : id === '56' && key !== 'WBNB' ? ' · Binance-Peg' : '')
-        )
+          return (networks[id]?.[2] ?? '') + (testnet ? text(en, 'testnetNative') : text(en, 'native'))
+        return key + (testnet ? text(en, 'testToken') : id === '56' && key !== 'WBNB' ? ' · Binance-Peg' : '')
       }
       function coinIcon(key) {
         if (key === 'custom')
@@ -903,8 +1088,8 @@ window.__ModuleLoader__.load({
                     bottom: -3,
                     fontSize: 9,
                     fontWeight: 700,
-                    background: '#384761',
-                    color: 'white',
+                    background: accent,
+                    color: onAccent,
                     borderRadius: 5,
                     padding: '0 2px',
                   },
@@ -958,9 +1143,9 @@ window.__ModuleLoader__.load({
                 alignItems: 'center',
                 gap: 8,
                 textAlign: 'left',
-                background: pressed ? '#164f49' : color + '0a',
-                color: pressed ? 'white' : 'inherit',
-                borderColor: pressed ? '#288c80' : color + '42',
+                background: pressed ? accent : color + '0a',
+                color: pressed ? onAccent : 'inherit',
+                borderColor: pressed ? accent : color + '42',
                 boxShadow: pressed ? 'inset 4px 0 ' + color : 'none',
               }),
               fontSize: 13,
@@ -974,21 +1159,18 @@ window.__ModuleLoader__.load({
         )
       }
       const retryMessages = {
-        400: L('请检查地址、交易哈希或查询参数。', 'Check the address, transaction hash or parameters.'),
-        blocked: L(
-          'Blockscout 拒绝访问，预设代币也未能查询。请打开区块浏览器。',
-          'Blockscout denied access and preset balances are unavailable. Open the explorer.',
-        ),
-        502: L('数据源暂不可用，请稍后重试。', 'Provider unavailable. Try again later.'),
-        hourly: L(
-          'Etherscan 本小时额度已用完，请稍后重试。',
-          'Etherscan hourly quota reached. Try again later.',
-        ),
-        etherscan: L('Etherscan 限流，请稍后重试。', 'Etherscan rate limit reached. Try again later.'),
-        429: L('请求过于频繁，请稍后重试。', 'Rate limit reached. Try again later.'),
-        504: L('查询超时，请重试。', 'Request timed out. Try again.'),
-        422: L('当前网络不支持此查询。', 'Query unavailable on this network.'),
-        404: L('未找到交易，请核对网络和哈希。', 'Transaction not found. Check the network and hash.'),
+        405: text(en, 'requestMethodNotSupported'),
+        413: text(en, 'requestTooLargeCheckYourInput'),
+        415: text(en, 'unsupportedRequestFormatCheckYourPlugin'),
+        400: text(en, 'checkTheAddressTransactionHashOr'),
+        blocked: text(en, 'blockscoutDeniedAccessAndPresetBalances'),
+        502: text(en, 'providerUnavailableTryAgainLater'),
+        hourly: text(en, 'etherscanHourlyQuotaReachedTryAgain'),
+        etherscan: text(en, 'etherscanRateLimitReachedTryAgain'),
+        429: text(en, 'rateLimitReachedTryAgainLater'),
+        504: text(en, 'requestTimedOutTryAgain'),
+        422: text(en, 'queryUnavailableOnThisNetwork'),
+        404: text(en, 'transactionNotFoundCheckTheNetwork'),
       }
       async function submit(e, retryChain) {
         e.preventDefault()
@@ -1076,7 +1258,7 @@ window.__ModuleLoader__.load({
                 } else save({ recent: prefs.recent.filter((a) => !same(a, address)) })
               },
             },
-            saved ? L('取消收藏', 'Unsave') : L('删除', 'Remove'),
+            saved ? text(en, 'unsave') : text(en, 'remove'),
           ),
         )
       }
@@ -1143,7 +1325,7 @@ window.__ModuleLoader__.load({
                 {
                   ref: trigger,
                   style: { ...input, cursor: 'pointer' },
-                  'aria-label': L('界面语言', 'Language') + ' · ' + labels[selectedLanguage],
+                  'aria-label': text(en, 'language') + ' · ' + labels[selectedLanguage],
                   'aria-expanded': languageOpen,
                   onClick: () => openLanguage(!languageOpen),
                 },
@@ -1182,7 +1364,9 @@ window.__ModuleLoader__.load({
                           cursor: 'pointer',
                           border: 0,
                           borderRadius: 7,
-                          background: checked ? '#15967e26' : 'transparent',
+                          background: checked
+                            ? 'var(--dsw-alias-appearance-selected-fill, #15967e26)'
+                            : 'transparent',
                         },
                         onClick: () => {
                           selectLanguage(key)
@@ -1222,13 +1406,11 @@ window.__ModuleLoader__.load({
                     openMenu(!menu)
                   },
                 },
-                modes[kind][+en],
+                text(en, 'mode' + kind),
                 h('span', { 'aria-hidden': true }, menu ? '▴' : '▾'),
               ),
               entry(
-                kind === 'tx'
-                  ? L('公开交易哈希', 'Public transaction hash')
-                  : L('公开地址 · 0x…', 'Public address · 0x…'),
+                kind === 'tx' ? text(en, 'publicTransactionHash') : text(en, 'publicAddress0X'),
                 target,
                 editTarget,
                 kind === 'tx',
@@ -1238,7 +1420,7 @@ window.__ModuleLoader__.load({
                   'button',
                   {
                     ref: bookTrigger,
-                    'aria-label': L('地址簿', 'Addresses'),
+                    'aria-label': text(en, 'addresses'),
                     type: 'button',
                     style: { ...input, cursor: 'pointer' },
                     'aria-expanded': bookOpen,
@@ -1249,7 +1431,7 @@ window.__ModuleLoader__.load({
                     },
                   },
                   favorite ? '★ ' : '☆ ',
-                  L('地址簿', 'Addresses'),
+                  text(en, 'addresses'),
                 ),
             ),
             bookOpen &&
@@ -1269,8 +1451,8 @@ window.__ModuleLoader__.load({
                 h(
                   'div',
                   { style: { ...row, justifyContent: 'space-between' } },
-                  h('strong', null, L('我的收藏', 'Favorites')),
-                  h('small', null, L('仅保存在本机', 'Stored locally')),
+                  h('strong', null, text(en, 'favorites')),
+                  h('small', null, text(en, 'storedLocally')),
                 ),
                 publicAddress(target)
                   ? h(
@@ -1279,8 +1461,8 @@ window.__ModuleLoader__.load({
                       h('input', {
                         style: { ...input, flex: '1 1 150px' },
                         maxLength: 40,
-                        placeholder: L('备注（可选）', 'Label (optional)'),
-                        'aria-label': L('地址备注', 'Address label'),
+                        placeholder: text(en, 'labelOptional'),
+                        'aria-label': text(en, 'addressLabel'),
                         value: note,
                         onChange: (e) => setNote(e.target.value),
                         onKeyDown: (e) => {
@@ -1297,10 +1479,10 @@ window.__ModuleLoader__.load({
                           style: action,
                           onClick: saveFavorite,
                         },
-                        favorite ? L('保存备注', 'Save label') : L('收藏地址', 'Save address'),
+                        favorite ? text(en, 'saveLabel') : text(en, 'saveAddress'),
                       ),
                     )
-                  : h('small', null, L('输入完整公开地址后可收藏。', 'Enter a public address to save it.')),
+                  : h('small', null, text(en, 'enterAPublicAddressToSave')),
                 ...prefs.favorites.map((f) => addressRow(f.address, f.note, true)),
                 h(
                   'div',
@@ -1313,21 +1495,16 @@ window.__ModuleLoader__.load({
                       checked: prefs.history,
                       onChange: (e) => save({ history: e.target.checked, recent: [] }),
                     }),
-                    L('记录最近 10 个地址', 'Remember last 10 addresses'),
+                    text(en, 'rememberLast10Addresses'),
                   ),
                   prefs.recent.length > 0 &&
                     h(
                       'button',
                       { type: 'button', style: smallButton, onClick: () => save({ recent: [] }) },
-                      L('清空记录', 'Clear history'),
+                      text(en, 'clearHistory'),
                     ),
                 ),
-                prefs.history &&
-                  h(
-                    'small',
-                    null,
-                    L('关闭后清空记录，保留收藏。', 'Turning this off clears history and keeps favorites.'),
-                  ),
+                prefs.history && h('small', null, text(en, 'turningThisOffClearsHistoryAnd')),
                 ...prefs.recent.map((a) => addressRow(a, '', false)),
               ),
             menu
@@ -1335,61 +1512,74 @@ window.__ModuleLoader__.load({
                   'div',
                   {
                     role: 'group',
-                    'aria-label': L('查询类型', 'Query type'),
+                    'aria-label': text(en, 'queryType'),
                     style: {
                       display: 'grid',
                       gap: 8,
                       gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 185px),1fr))',
                     },
                   },
-                  ...Object.entries(modes).map(([value, labels]) =>
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        key: value,
-                        disabled: busy,
-                        'aria-pressed': kind === value,
-                        style: {
-                          ...(kind === value ? action : input),
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                          display: 'grid',
-                          gap: 4,
+                  ...Object.keys(modes)
+                    .filter((value) =>
+                      value === 'holdings'
+                        ? holdingsIds?.length
+                        : value === 'trend'
+                          ? catalog?.rpc?.length
+                          : true,
+                    )
+                    .map((value) =>
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          key: value,
+                          disabled: busy,
+                          'aria-pressed': kind === value,
+                          style: {
+                            ...(kind === value ? action : input),
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            display: 'grid',
+                            gap: 4,
+                          },
+                          onClick: () => {
+                            openMenu(false)
+                            if ((value === 'tx') !== (kind === 'tx')) editTarget('')
+                            setKind(value)
+                            const allowed =
+                              value === 'holdings' ? holdingsIds : value === 'trend' ? catalog?.rpc : null
+                            if (allowed && !allowed.includes(id)) resetNetwork(false, '1')
+                            else {
+                              setSearch('')
+                              show([])
+                            }
+                          },
                         },
-                        onClick: () => {
-                          openMenu(false)
-                          if ((value === 'tx') !== (kind === 'tx')) editTarget('')
-                          setKind(value)
-                          const allowed =
-                            value === 'holdings' ? catalog?.scouts : value === 'trend' ? catalog?.rpc : null
-                          if (allowed && !allowed.includes(id)) resetNetwork(false, '1')
-                          else {
-                            setSearch('')
-                            show([])
-                          }
-                        },
-                      },
-                      labels[+en],
-                      hints[value] && h('small', null, hints[value][+en]),
+                        text(en, 'mode' + value),
+                        hints[value] && h('small', null, text(en, 'hint' + value)),
+                      ),
                     ),
-                  ),
                 )
               : hints[kind]
-                ? h('small', null, hints[kind][+en])
+                ? h('small', null, text(en, 'hint' + kind))
                 : null,
             h(
               'div',
               { style: row },
-              chip(L('主网', 'Mainnet'), !testnet, () => resetNetwork(false, '1')),
-              chip(L('测试网', 'Testnet'), testnet, () => resetNetwork(true, '11155111'), !!pick),
+              chip(text(en, 'mainnet'), !testnet, () => resetNetwork(false, '1')),
+              chip(
+                text(en, 'testnet'),
+                testnet,
+                () => resetNetwork(true, '11155111'),
+                !!pick && !pick.includes('11155111'),
+              ),
               h('input', {
                 type: 'search',
                 style: { ...input, flex: '1 1 180px' },
                 disabled: busy,
                 value: search,
-                placeholder: L('搜索网络名称、简称或 Chain ID', 'Network, alias or chain ID'),
-                'aria-label': L('搜索网络', 'Search networks'),
+                placeholder: text(en, 'networkAliasOrChainId'),
+                'aria-label': text(en, 'searchNetworks'),
                 onChange: (e) => setSearch(e.target.value),
                 onKeyDown: (e) => {
                   if (e.key === 'Enter') {
@@ -1410,7 +1600,7 @@ window.__ModuleLoader__.load({
                       style: { ...input, cursor: 'pointer' },
                       onClick: () => expand(!expanded),
                     },
-                    expanded ? L('收起', 'Less') : L('全部', 'All') + ' (' + list.length + ')',
+                    expanded ? text(en, 'less') : text(en, 'all') + ' (' + list.length + ')',
                   )
                 : null,
             ),
@@ -1438,7 +1628,7 @@ window.__ModuleLoader__.load({
                 ),
               ),
               query && !visible.length
-                ? h('small', { role: 'status' }, L('当前分组无匹配网络', 'No match in this group'))
+                ? h('small', { role: 'status' }, text(en, 'noMatchInThisGroup'))
                 : null,
             ),
             h(
@@ -1447,7 +1637,7 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { role: 'status', style: { ...row, fontSize: 13 } },
-                compare ? L('选择 2–4 条链', 'Select 2–4 networks') : L('已选', 'Selected'),
+                compare ? text(en, 'select24Networks') : text(en, 'selected'),
                 ...selected
                   .filter((n) => networks[n])
                   .map((n) =>
@@ -1461,8 +1651,8 @@ window.__ModuleLoader__.load({
                           gap: 7,
                           borderRadius: 24,
                           padding: '5px 12px 5px 6px',
-                          background: '#164f49',
-                          color: 'white',
+                          background: accent,
+                          color: onAccent,
                         },
                       },
                       networkIcon(n),
@@ -1474,7 +1664,7 @@ window.__ModuleLoader__.load({
               !compare &&
                 networks[id] &&
                 chip(
-                  prefs.pins.includes(id) ? L('取消置顶', 'Unpin') : L('置顶网络', 'Pin network'),
+                  prefs.pins.includes(id) ? text(en, 'unpin') : text(en, 'pinNetwork'),
                   prefs.pins.includes(id),
                   () =>
                     save({
@@ -1487,13 +1677,13 @@ window.__ModuleLoader__.load({
                 ? h(
                     'div',
                     { style: row },
-                    h('span', { style: { fontSize: 13 } }, L('币种', 'Coin')),
+                    h('span', { style: { fontSize: 13 } }, text(en, 'coin')),
                     h(
                       'button',
                       {
                         type: 'button',
                         disabled: busy || options.length === 1,
-                        'aria-label': L('选择币种', 'Choose coin') + ' · ' + coinLabel(coin),
+                        'aria-label': text(en, 'chooseCoin') + ' · ' + coinLabel(coin),
                         'aria-expanded': coinOpen,
                         onClick: () => {
                           openMenu(false)
@@ -1503,8 +1693,8 @@ window.__ModuleLoader__.load({
                           ...input,
                           ...row,
                           gap: 8,
-                          background: '#289d8714',
-                          borderColor: '#26988299',
+                          background: 'var(--dsw-alias-appearance-selected-fill, #289d8714)',
+                          borderColor: 'var(--dsw-alias-border-selected, #26988299)',
                           padding: '6px 12px',
                           fontWeight: 600,
                           cursor: options.length > 1 ? 'pointer' : 'default',
@@ -1518,8 +1708,8 @@ window.__ModuleLoader__.load({
                       (coin !== 'native' || prefs.defaults[id]) &&
                       chip(
                         prefs.defaults[id] && (coin === 'native' || coin === prefs.defaults[id])
-                          ? L('恢复默认原生币', 'Reset to native')
-                          : L('设为默认', 'Set default'),
+                          ? text(en, 'resetToNative')
+                          : text(en, 'setDefault'),
                         coin === prefs.defaults[id],
                         () => {
                           const defaults = { ...prefs.defaults }
@@ -1539,7 +1729,7 @@ window.__ModuleLoader__.load({
                   'div',
                   {
                     role: 'group',
-                    'aria-label': L('币种', 'Coin'),
+                    'aria-label': text(en, 'coin'),
                     onKeyDown: (e) => {
                       if (e.key === 'Escape') openCoins(false)
                     },
@@ -1589,32 +1779,30 @@ window.__ModuleLoader__.load({
                   'div',
                   { style: row },
                   coin === 'custom'
-                    ? entry(L('ERC-20 合约地址', 'ERC-20 contract'), token, setToken)
+                    ? entry(text(en, 'erc20Contract'), token, setToken)
                     : h('code', null, presets[coin]),
                   coin !== 'custom' && h(Copy, { value: presets[coin], en }),
-                  endpoint &&
-                    h('small', null, L('测试网 RPC · ', 'Testnet RPC · ') + new URL(endpoint).hostname),
+                  endpoint && h('small', null, text(en, 'testnetRpc') + new URL(endpoint).hostname),
                 )
               : null,
             kind === 'holdings'
               ? h(
                   'small',
                   null,
-                  L(
-                    '仅显示首页。Blockscout 受限时尝试通过公共 RPC 查询预设代币。',
-                    'First page only. If Blockscout is blocked, public RPC may check preset tokens only.',
-                  ),
+                  !catalog?.scouts?.includes(id)
+                    ? text(en, 'onlyPresetTokensOnThisNetwork')
+                    : text(en, 'firstPageOnlyIfBlockscoutIs'),
                 )
               : null,
             h(
               'div',
               { style: { ...row, justifyContent: 'space-between' } },
-              h('small', { style: { opacity: 0.8 } }, L('请勿输入私钥', 'Never enter private keys')),
+              h('small', { style: { opacity: 0.8 } }, text(en, 'neverEnterPrivateKeys')),
               busy
                 ? h(
                     'button',
                     { type: 'button', style: input, onClick: () => active.current?.abort() },
-                    L('取消', 'Cancel'),
+                    text(en, 'cancel'),
                   )
                 : h(
                     'button',
@@ -1623,39 +1811,34 @@ window.__ModuleLoader__.load({
                       type: 'submit',
                       disabled: !valid || !!query,
                     },
-                    L('查询 →', 'Explore →'),
+                    text(en, 'explore'),
                   ),
             ),
           ),
           h(
             'details',
             { style: { fontSize: 13, lineHeight: 1.6 } },
-            h('summary', { style: { cursor: 'pointer', opacity: 0.8 } }, L('查询说明', 'Query details')),
+            h('summary', { style: { cursor: 'pointer', opacity: 0.8 } }, text(en, 'queryDetails')),
             h(
               'div',
               { style: { marginTop: 6 } },
-              L('只读查询', 'Read only'),
-              catalog && (catalog.keyed ? ' · Etherscan API' : ' · Etherscan Keyless'),
+              text(en, 'readOnly'),
+              catalog &&
+                (catalog.keyed === null
+                  ? ' · ' + text(en, 'keyUnavailable')
+                  : catalog.keyed
+                    ? ' · Etherscan API'
+                    : ' · Etherscan Keyless'),
             ),
-            L(
-              '地址或交易哈希会发送至 Etherscan、Blockscout 或公共 RPC。同名代币请核对合约地址。',
-              'Queries send addresses or transaction hashes to Etherscan, Blockscout or a public RPC. Verify the contract address when tokens share a symbol.',
-            ),
+            text(en, 'queriesSendAddressesOrTransactionHashes'),
           ),
           storageError &&
-            h(
-              'small',
-              { role: 'alert' },
-              L('本地存储不可用，本次更改未持久保存。', 'Local storage unavailable. Changes are temporary.'),
-            ),
+            h('small', { role: 'alert' }, text(en, 'localStorageUnavailableChangesAreTemporary')),
           error
             ? h(
                 'p',
                 { role: 'alert' },
-                L(
-                  '未能加载网络目录，请检查 DSH 连接。',
-                  'Network list unavailable. Check the DSH connection.',
-                ),
+                text(en, 'networkListUnavailableCheckTheDsh'),
                 h(
                   'button',
                   {
@@ -1666,7 +1849,7 @@ window.__ModuleLoader__.load({
                       setReload(reload + 1)
                     },
                   },
-                  L('重试', 'Retry'),
+                  text(en, 'retry'),
                 ),
               )
             : null,
@@ -1674,8 +1857,8 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { role: 'status', style: row },
-              h('progress', { 'aria-label': L('加载中', 'Loading') }),
-              busy ? L('正在查询…', 'Querying…') : L('正在加载网络…', 'Loading networks…'),
+              h('progress', { 'aria-label': text(en, 'loading') }),
+              busy ? text(en, 'querying') : text(en, 'loadingNetworks'),
             ),
           ...results.map((v) =>
             v.error
@@ -1683,18 +1866,11 @@ window.__ModuleLoader__.load({
                   'p',
                   { key: v.chainid, role: 'alert', style: { ...row, ...box } },
                   h('strong', null, v.network),
-                  retryMessages[v.reason] ??
-                    L(
-                      '查询失败，请核对输入和数据源。',
-                      'Query failed. Check input and provider availability.',
-                    ),
+                  retryMessages[v.reason] ?? text(en, 'queryFailedCheckInputAndProvider'),
                   ['hourly', 'etherscan'].includes(v.reason) &&
                     !catalog.keyed &&
-                    L(
-                      '可在 DSH 环境中配置 EVMSCAN_ETHERSCAN_KEY。',
-                      'Set EVMSCAN_ETHERSCAN_KEY in the DSH environment for a separate quota.',
-                    ),
-                  !['hourly', '400', '422', '404'].includes(v.reason) &&
+                    text(en, 'setEvmscanEtherscanKeyInThe'),
+                  !['hourly', '400', '405', '413', '415', '422', '404'].includes(v.reason) &&
                     h(
                       'button',
                       {
@@ -1703,7 +1879,7 @@ window.__ModuleLoader__.load({
                         disabled: busy || !!query,
                         onClick: (e) => submit(e, v.chainid),
                       },
-                      L('重试', 'Retry'),
+                      text(en, 'retry'),
                     ),
                   h(
                     'a',
@@ -1716,7 +1892,7 @@ window.__ModuleLoader__.load({
                       target: '_blank',
                       rel: 'noopener noreferrer',
                     },
-                    L('打开区块浏览器 ↗', 'Open explorer ↗'),
+                    text(en, 'openExplorer'),
                   ),
                 )
               : h(
@@ -1726,17 +1902,110 @@ window.__ModuleLoader__.load({
                     phase: 'result',
                     block: { meta: v, content: [{ type: 'text', text: JSON.stringify(v, null, 2) }] },
                   }),
-                  !transferKinds.includes(v.kind) && h(Chart, { v, en }),
                 ),
           ),
         ),
       )
     }
+    // Old conversations have display fields only. New ones derive their view from v2.
+    function cardView(v) {
+      if (v?.schemaVersion !== 2) return v || {}
+      const { data: d, meta } = v
+      if (!d || !Array.isArray(meta?.sources) || !meta.sources.every((x) => typeof x === 'string')) return {}
+      const fields = {}
+      const amount = (m) =>
+        typeof m.amount === 'string' && typeof m.symbol === 'string' ? m.amount + ' ' + m.symbol : '—'
+      const {
+        nativeBalance,
+        recentTransactions: recent,
+        transaction: tx,
+        contract,
+        token,
+        trend,
+        holdings,
+        transfers,
+      } = d
+      let details
+      if (nativeBalance) fields.原生余额 = amount(nativeBalance)
+      if (recent) {
+        fields.最近普通交易 = String(recent.count ?? '未知')
+        if (recent.status === 'available') details = recent.items
+      }
+      if (token)
+        Object.assign(fields, {
+          币种: token.symbol,
+          代币合约: token.contract,
+          余额: token.amount,
+          精度: String(token.decimals),
+          区块: meta.asOfBlock,
+        })
+      if (holdings && Array.isArray(holdings.items)) {
+        details = holdings.items
+        if (holdings.scope === 'presets')
+          Object.assign(fields, {
+            '仅预设代币（成功/总数）': details.length + '/' + holdings.total,
+            区块: meta.asOfBlock,
+          })
+        else
+          Object.assign(fields, {
+            'ERC-20 持仓（本页）': String(details.length),
+            还有更多: holdings.more ? '是' : '否',
+          })
+      }
+      if (trend && Array.isArray(trend.samples)) {
+        details = trend.samples
+        Object.assign(fields, {
+          起始余额: details[0]?.balance,
+          最新余额: details.at(-1)?.balance,
+          区块跨度: String(trend.blocks),
+        })
+      }
+      if (transfers) details = transfers.items
+      if (tx?.value) {
+        const status = { success: '成功', failed: '失败', pending: '待确认', unavailable: '暂无回执' }
+        Object.assign(fields, {
+          状态: status[tx.status] ?? '未知',
+          请求金额: amount(tx.value),
+          发送方: tx.from,
+          接收方: tx.to ?? '创建合约',
+          区块: meta.asOfBlock ?? '—',
+          调用选择器: tx.selector ?? '无',
+        })
+        if (tx.transferCall)
+          Object.assign(fields, {
+            匹配调用: 'transfer(address,uint256)',
+            目标地址参数: tx.transferCall.to,
+            '数量参数（原始单位）': tx.transferCall.raw,
+          })
+        if (tx.receipt?.fee)
+          Object.assign(fields, {
+            'Gas 用量': tx.receipt.gasUsed,
+            '执行费（不含额外费用）': amount(tx.receipt.fee),
+            日志数: String(tx.receipt.logs),
+          })
+      }
+      if (contract)
+        Object.assign(fields, {
+          合约: contract.name ?? '未命名',
+          源码: contract.sourceAvailable ? '可用' : '不可用',
+          编译器: contract.compiler ?? '—',
+          代理实现: contract.implementation ?? '—',
+        })
+      if (d.warnings?.length) fields.部分数据缺失 = ''
+      return {
+        ...v,
+        source: meta.sources.join(' + '),
+        fields,
+        details,
+        account: d.account,
+        warnings: d.warnings,
+      }
+    }
     function Card({ phase, block }) {
       const en = useLanguage().endsWith('en')
-      if (phase !== 'result')
-        return h('span', { role: 'status' }, en ? 'DSH EVMScan · Loading…' : 'DSH EVMScan · 正在查询…')
-      const { network, chainid, target, fields, url, kind } = block.meta || {}
+      if (phase !== 'result') return h('span', { role: 'status' }, text(en, 'dshEvmscanLoading'))
+      const v = cardView(block.meta)
+      const { network, chainid, target, fields, url, kind } = v
       const raw = block.content
         ?.filter((x) => x.type === 'text')
         .map((x) => x.text)
@@ -1761,16 +2030,26 @@ window.__ModuleLoader__.load({
         typeof target !== 'string' ||
         typeof network !== 'string'
       )
-        return h(
-          'pre',
-          { style: { whiteSpace: 'pre-wrap' } },
-          raw || (en ? 'DSH EVMScan · No data' : 'DSH EVMScan · 暂无数据'),
-        )
-      const v = block.meta
+        return h('pre', { style: { whiteSpace: 'pre-wrap' } }, raw || text(en, 'dshEvmscanNoData'))
+
+      const account = ['address', 'contract'].includes(kind) ? v.account : null
+      const delegate =
+        account?.type === 'delegated-eoa' &&
+        typeof account.delegate === 'string' &&
+        /^0x[0-9a-f]{40}$/i.test(account.delegate)
+          ? account.delegate
+          : null
+      const accountLabel = delegate
+        ? text(en, 'eoaEip7702Delegation')
+        : ['no-code', 'eoa'].includes(account?.type)
+          ? text(en, 'noBytecode')
+          : account?.type === 'contract'
+            ? text(en, 'contractCode')
+            : null
       const transfers =
         transferKinds.includes(kind) &&
         Array.isArray(v.details) &&
-        v.details.length <= 10 &&
+        v.details.length <= 50 &&
         v.details.every(
           (t) =>
             t &&
@@ -1784,12 +2063,14 @@ window.__ModuleLoader__.load({
               ? t.tokenId == null
               : typeof t.tokenId === 'string' && /^\d+$/.test(t.tokenId)),
         )
-      const title = modes[kind === 'token' ? 'balance' : kind]?.[+en] ?? 'EVM'
+      const title = Object.hasOwn(modes, kind === 'token' ? 'balance' : kind)
+        ? text(en, 'mode' + (kind === 'token' ? 'balance' : kind))
+        : 'EVM'
       return h(
         'section',
         {
           style: {
-            border: '1px solid #8885',
+            border: divider,
             borderRadius: 12,
             padding: 14,
             overflowWrap: 'anywhere',
@@ -1826,14 +2107,34 @@ window.__ModuleLoader__.load({
                 h(Copy, { value: target, en }),
               ),
             ),
+        accountLabel &&
+          h(
+            'div',
+            { style: { ...row, marginBlock: 8 } },
+            h(
+              'strong',
+              { style: { border: '1px solid currentColor', borderRadius: 6, padding: '2px 7px' } },
+              accountLabel,
+            ),
+            delegate &&
+              h(
+                'a',
+                {
+                  href: 'https://' + hosts[chainid] + '/address/' + delegate,
+                  title: delegate,
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                },
+                text(en, 'delegate') + short(delegate) + ' ↗',
+              ),
+            delegate && h(Copy, { value: delegate, en }),
+          ),
         kind === 'holdings' &&
-          v.source === 'PublicNode' &&
+          (v.source === 'PublicNode' || fields['仅预设代币（成功/总数）']) &&
           h(
             'div',
             { role: 'status', style: { fontWeight: 600 } },
-            en
-              ? 'PublicNode · Preset balances only, including zeros. Other tokens are not checked.'
-              : 'PublicNode · 仅查询预设代币，含零余额。未检查其他代币。',
+            v.source + text(en, 'presetBalancesOnlyIncludingZerosOther'),
           ),
         transfers
           ? h(TransferList, { v, en, key: chainid + kind + target })
@@ -1841,24 +2142,45 @@ window.__ModuleLoader__.load({
               'dl',
               { style: { display: 'grid', gridTemplateColumns: 'minmax(5em, 32%) 1fr', gap: '4px 12px' } },
               Object.entries(fields)
-                .filter(([, v]) => typeof v === 'string')
-                .flatMap(([k, v]) => [
+                .filter(
+                  ([k, v]) => typeof v === 'string' && !(delegate && ['账户类型', '委托目标'].includes(k)),
+                )
+                .flatMap(([k, value]) => [
                   h('dt', { key: 'k' + k, style: { opacity: 0.75 } }, translate(k, en)),
                   h(
                     'dd',
                     { key: 'v' + k, style: { margin: 0, fontVariantNumeric: 'tabular-nums' } },
-                    fieldValue(k, v, en),
-                    /^0x[\da-f]{40}$/i.test(v) && h(Copy, { value: v, en }),
+                    k === '部分数据缺失' && Array.isArray(v.warnings)
+                      ? v.warnings.slice(0, 4).map((w, i) => h('div', { key: i }, warningText(w, en)))
+                      : fieldValue(k, value, en),
+                    /^0x[\da-f]{40}$/i.test(value) && h(Copy, { value, en }),
                   ),
                 ]),
             ),
+        ['address', 'holdings', 'trend'].includes(kind) && h(Chart, { v, en }),
+        v.truncated && h('small', null, text(en, 'previewOmittedOpenDetailsForAll')),
+        typeof v.meta?.fetchedAt === 'string' &&
+          Number.isFinite(Date.parse(v.meta.fetchedAt)) &&
+          h(
+            'small',
+            { style: { display: 'block', marginBlock: 6 } },
+            v.meta.cached ? text(en, 'cached') : text(en, 'fetched'),
+            h(
+              'time',
+              { dateTime: v.meta.fetchedAt, title: v.meta.fetchedAt },
+              new Date(v.meta.fetchedAt).toLocaleString(en ? 'en-GB' : 'zh-CN'),
+            ),
+            typeof v.meta.asOfBlock === 'string' && /^\d+$/.test(v.meta.asOfBlock)
+              ? ' · #' + v.meta.asOfBlock
+              : '',
+          ),
         h(
           'details',
           null,
           h(
             'summary',
             { style: { cursor: 'pointer' } },
-            (block.meta.source || 'Etherscan') + (en ? ' · Details' : ' · 查询详情'),
+            (typeof v.source === 'string' ? v.source : 'Etherscan') + text(en, 'resultDetails'),
           ),
           h('pre', { style: { whiteSpace: 'pre-wrap', maxHeight: 260, overflow: 'auto' } }, raw),
         ),
@@ -1947,8 +2269,22 @@ window.__ModuleLoader__.load({
     ]) for (const id of ids.split(' ')) badges[id] = [color, src]
     return {
       name: 'evmscan',
-      inject: ['slots'],
+      inject: ['slots', 'locale'],
       apply(ctx) {
+        locale = ctx.locale
+        try {
+          const saved = window.localStorage?.getItem(languageKey)
+          if (saved === 'en' || saved === 'zh') preference = saved
+        } catch {
+          /* Session-only preference. */
+        }
+        if (locale?.register && locale.bind) {
+          ctx.effect(
+            () => locale.register('evmscan', { zh: dictionary(0), en: dictionary(1) }),
+            'EVMScan translations',
+          )
+          translateHost = locale.bind('evmscan')
+        }
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'evmscan' }, Panel))
         ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register(

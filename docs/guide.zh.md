@@ -62,7 +62,7 @@ dsh plugin add https://github.com/iSanae233/DSH-EVMScan/releases/latest/download
 | 持有多少 ETH、USDC 或指定代币 | 币种查询 | 原生币、当前链预设、支持网络上的自定义 ERC-20 |
 | 同一地址在几条链上各有多少原生币 | 多链对比 | 同组 2–4 条链，分别显示，不合计 |
 | 最近几个区块的余额变化 | 余额趋势 | 最近 64 个区块内每 16 个区块取样，共 5 个点 |
-| 这个地址持有哪些代币 | ERC-20 持仓 | 仅第一页，最多 50 项，可能还有更多 |
+| 这个地址持有哪些代币 | ERC-20 持仓 | Blockscout 首页最多 50 项，或当前链预设代币 |
 | USDT 等代币最近如何进出 | [ERC-20](https://eips.ethereum.org/EIPS/eip-20) 转账 | 按数量查看，最多 10 条 |
 | 某件 NFT 从哪里来 | [ERC-721](https://eips.ethereum.org/EIPS/eip-721) 转账 | 按合约与 Token ID 区分，最多 10 条 |
 | 道具或票券一次转了多少份 | [ERC-1155](https://eips.ethereum.org/EIPS/eip-1155) 转账 | 同时显示编号和数量，最多 10 条 |
@@ -113,13 +113,50 @@ ETH 等原生币的普通转账可从「地址概览」查看。WETH 等包装�
 | `coin` | 仅用于 `balance`。省略或填 `native` 查原生币，也可填当前网络的预设符号，区分大小写 |
 | `token` | 仅用于 `kind: "token"`，必填代币合约地址。`target` 填持有人地址，不同时传 `coin` |
 | `section` | 默认 `summary`。`contract` 还支持 `source` 或 `abi` |
-| `offset` | 合约文本从 0 开始，每页最多 4,000 个 UTF-16 码元。下一页使用 `details.nextOffset`，为 `null` 时结束 |
+| `offset` | 合约文本从 0 开始，每页最多 4,000 个 UTF-16 码元。下一页使用 `data.page.nextOffset`，为 `null` 时结束 |
+
+### 工具结果
+
+模型文本和侧栏 HTTP 成功响应包含 `schemaVersion: 2`、`network`、`chainid`、`kind`、`target`、`url`、`meta` 和 `data`。按返回的 `kind` 读取结果。按预设符号查询代币时返回 `token`。
+
+- `meta.fetchedAt` 为首次取数完成的 UTC 时间。`cached` 标记结果复用，`sources` 列出实际提供数据的服务。`asOfBlock` 是余额、趋势末点或交易对应的十进制区块号，无法确定时为 `null`。账户代码和交易历史不保证取自同一区块。
+- `data.nativeBalance`、`token`、`trend.samples`、`holdings.items` 和 `transfers.items` 保留字符串金额。持仓的 `scope` 为 `page` 或 `presets`。地址的 `recentTransactions.count` 为 `null` 表示未取得历史，0 表示空列表。
+- `data.transaction.transferCall` 仅解释调用参数。执行结果见 `status` 和 `receipt`。合约元数据在 `data.contract`，源码或 ABI 分页在 `data.page`。对话卡片摘要不复制源码和 ABI，超过 48 KiB 时省略预览。
+- 旧对话继续读取原来的 `fields`。直接调用 JavaScript 的结果在 1.8.x 保留已弃用的 `fields` 等兼容字段，后续版本可能移除。请勿依赖展示语言解析结果。
+
+## 插件配置
+
+使用默认值无需操作。在 DSH 当前配置的用户补丁 `cordis.patch.yml` 中按已有插件 ID 覆盖设置，重启宿主后生效。已有同 ID 的覆盖项时请合并。以下示例列出默认值。
+
+```yaml
+- id: evmscan
+  config:
+    requestTimeoutMs: 25000
+    cacheTtlMs: 10000
+    cacheMaxEntries: 32
+    maxResponseBytes: 8000000
+    transferLimit: 10
+    addressTxLimit: 5
+    trendBlocks: 64
+    enablePublicNodeFallback: true
+    enableBlockscoutFallback: true
+```
+
+查询超时为 1000–120000 毫秒，缓存有效期为 0–300000 毫秒，容量为 0–256 条。任一缓存参数设为 0 可关闭结果复用，同时发起的请求仍会合并。上游单次响应限制为 1024–8000000 字节。两项记录条数均为 1–50。趋势跨度为 4–4096 的 4 的倍数，固定采样五点。未知配置项和越界值会阻止插件加载。
+
+关闭 `enablePublicNodeFallback` 会停用全部公共 RPC，包括测试网 RPC、代码检测、趋势、代币余额和预设持仓。关闭 `enableBlockscoutFallback` 会跳过 Blockscout 的持仓与交易历史查询。有预设且允许 RPC 时，持仓只查预设代币。
+
+**可选凭据**　由宿主集成通过 `ctx.credentials.modifyRecord` 保存作用域为 `evmscan`、名称为 `etherscan` 的记录，类型为 `api-key`，值来自安全输入的 `key` 字段。需要 Etherscan 的查询会读取 `evmscan/etherscan`，只向界面报告是否配置或凭据暂不可用。凭据服务异常时，仍可查询持仓、趋势及 ERC-20 余额。插件不提供写入密钥的表单。没有凭据管理入口时可使用环境变量。不要把密钥写入 YAML、地址簿或聊天记录。
 
 ## 常见问题
 
 **某条链查询失败，需要全部重查吗？**
 
-Blockscout 返回 403、502、503 或连接重置时，插件会通过 PublicNode 在同一区块逐个查询当前网络的预设 ERC-20。结果标注成功数与预设总数，包括确实为零的余额。缺失的代币不计为零。全部失败时请用区块浏览器核对。
+地址概览或合约摘要通过固定 RPC 调用 `eth_getCode`。仅当代码精确匹配 23 字节的 `0xef0100` 加目标地址时才标注 EIP-7702 委托。可点击委托目标另行核对。插件不把目标源码当作当前地址的源码。无字节码时返回 `no-code`，不能据此判断账户类型或地址归属。可选的 `data.account` 提供 `type` 和委托地址 `delegate`，`data.warnings` 标明错误码、服务和方法。
+
+Etherscan 无法返回地址历史时，支持 Blockscout 的网络会尝试读取最近 5 笔普通交易。两者都失败时保留余额并显示「未知」。
+
+BNB Smart Chain、Avalanche 和有预设的 14 个测试网直接查预设持仓。其余 5 个持仓主网在 Blockscout 返回 403、502、503 或连接重置时改查预设。每批最多 3 种代币，使用同一区块。主网预设持仓使用内置精度，测试网预设持仓精度缓存 5 分钟，单独查币时读取链上精度。节点链 ID 验证结果按网络和端点复用 60 秒。结果标注成功数与预设总数，包括确实为零的余额。缺失的代币不计为零。全部失败时请用区块浏览器核对。
 
 相同查询会共享进行中的请求，取消一个查询不影响其他调用。最多 32 条成功结果仅在进程内存中复用 10 秒，独立于地址簿设置。预设持仓回退结果不缓存。Etherscan 返回 Retry-After 时，等待不超过 5 秒的指示会由插件执行一次重试，更长的等待交由用户稍后再查。
 
@@ -154,21 +191,21 @@ Blockscout 返回 403、502、503 或连接重置时，插件会通过 PublicNod
 | 服务 | 用途与限制 |
 | --- | --- |
 | [Etherscan MCP](https://docs.etherscan.io/ai/mcp) | 地址、原生币余额、交易、合约及转账。目录中的网络可选，具体接口受服务覆盖与配额限制 |
-| [PublicNode](https://www.publicnode.com/) | 7 个主网的 ERC-20 余额和原生币趋势。Etherscan 原生币余额查询失败时，这些网络会将同一地址发送到备用节点 |
-| [测试网公共 RPC](https://chainid.network/chains.json) | 指定测试代币和自定义 ERC-20 余额。选币后显示节点主机名，查询时先校验 Chain ID |
-| [Blockscout](https://docs.blockscout.com/) | Ethereum、Optimism、Polygon、Base、Arbitrum One 的持仓首页。节点可能限流、拒绝请求或超时 |
+| [PublicNode](https://www.publicnode.com/) | 7 个主网的账户字节码、预设持仓、ERC-20 余额和原生币趋势。Etherscan 原生币余额查询失败时，这些网络会将同一地址发送到备用节点 |
+| [测试网公共 RPC](https://chainid.network/chains.json) | 25 个测试网的余额回退、字节码、测试代币和自定义 ERC-20，14 个测试网可查预设持仓 |
+| [Blockscout](https://docs.blockscout.com/) | Ethereum、Optimism、Polygon、Base、Arbitrum One 的持仓首页及普通交易回退。节点可能限流、拒绝请求或超时 |
 
 查询会把公开地址、交易哈希、合约及必要参数发送给对应服务。对话查询结果可能进入 DSH 历史和模型上下文。单次工具调用超时 25 秒，单个响应上限 8 MB。地址和合约文本来自外部服务，插件不推断地址归属，也不会自动追踪代理实现。
 
 ### 可选的 Etherscan 密钥
 
-展开查询框下方的「查询说明」，默认显示 **Etherscan Keyless**。如需自己的额度，通过 DSH 宿主启动环境提供 `EVMSCAN_ETHERSCAN_KEY` 并重启。桌面应用未必继承终端变量，请在「查询说明」中确认显示 **Etherscan API**。移除变量后重启可恢复免密钥模式。
+展开查询框下方的「查询说明」，默认显示 **Etherscan Keyless**。如需自己的额度，通过 DSH 宿主启动环境提供 `EVMSCAN_ETHERSCAN_KEY` 并重启。桌面应用未必继承终端变量，请在「查询说明」中确认显示 **Etherscan API**。移除凭据记录和环境变量后重启可恢复免密钥模式。
 
 插件只向 Etherscan 鉴权端点发送该密钥。不要把密钥粘贴进对话、源码、命令行参数或仓库。共享宿主的授权用户可能使用同一额度，其他同进程插件也可能读取环境变量。
 
 ## 网络目录
 
-下表对应 v1.7.2 内置配置。点击网络名称可打开区块浏览器。「预设」列只列出可直接选择的代币，横线表示没有预设。**所有测试网**和**有预设的主网**支持自定义 ERC-20，余额趋势仅支持有预设的主网。
+下表对应 v1.8.0 内置配置。点击网络名称可打开区块浏览器。「预设」列只列出可直接选择的代币，横线表示没有预设。**所有测试网**和**有预设的主网**支持自定义 ERC-20，余额趋势仅支持有预设的主网。
 
 ### 主网
 

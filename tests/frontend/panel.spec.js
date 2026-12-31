@@ -123,12 +123,16 @@ async function fits(page) {
 
 test('keyboard language menu, host locale and disclosure', async ({ page, app }) => {
   const menu = button(page, 'Language · Follow DSH')
+  await page.evaluate(() =>
+    document.documentElement.style.setProperty('--dsw-alias-button-primary-fill', '#123456'),
+  )
+  await expect(button(page, 'Mainnet')).toHaveCSS('background-color', 'rgb(18, 52, 86)')
   await menu.press('Enter')
   await button(page, 'English').press('Escape')
   await expect(menu).toBeFocused()
   await expect(menu).toHaveAttribute('aria-expanded', 'false')
   await page.evaluate(() => {
-    document.documentElement.lang = 'zh-CN'
+    window.setLocale('zh')
   })
   await button(page, '界面语言 · 跟随 DSH').click()
   await button(page, 'English').click()
@@ -217,6 +221,8 @@ test('NFT search, full token ID and local filters', async ({ page, app }) => {
   await target(page).fill(address)
   await button(page, 'Explore →').click()
   const search = page.getByLabel('Search transfers')
+  const badge = page.locator('summary').filter({ hasText: 'Example' }).locator(':scope > span').first()
+  await expect(badge).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await search.fill('#999')
   await expect(page.getByText('No matching transfers')).toBeVisible()
   await search.fill('#123')
@@ -270,4 +276,128 @@ test('keyless quota gives guidance without asking for credentials', async ({ pag
   await expect(page.getByRole('alert')).toContainText('Etherscan rate limit')
   await expect(page.getByRole('alert')).toContainText('EVMSCAN_ETHERSCAN_KEY')
   await fits(page)
+})
+
+test('delegation badge, safe explorer link and partial history', async ({ page, app }) => {
+  const delegate = '0x' + 'c'.repeat(40)
+  await page.route('**/api/evmscan/lookup', (route) =>
+    route.fulfill({
+      json: {
+        kind: 'address',
+        chainid: '1',
+        network: 'Ethereum',
+        target: address,
+        url: 'https://etherscan.io/address/' + address,
+        account: { type: 'delegated-eoa', delegate },
+        source: 'PublicNode',
+        fields: { 原生余额: '1 ETH', 部分数据缺失: 'get_transactions' },
+        warnings: [{ code: 'hourly', provider: 'Etherscan', method: 'get_transactions' }],
+      },
+    }),
+  )
+  await button(page, 'Coin balance').click()
+  await button(page, 'Address').click()
+  await target(page).fill(address)
+  await button(page, 'Explore →').click()
+  await expect(page.getByText('EOA · EIP-7702 delegation')).toBeVisible()
+  await expect(page.getByRole('link', { name: /Delegate/ })).toHaveAttribute(
+    'href',
+    'https://etherscan.io/address/' + delegate,
+  )
+  await expect(page.getByText('History · Etherscan · hourly quota reached')).toBeVisible()
+  await page.evaluate(() => {
+    window.setLocale('zh')
+  })
+  await expect(page.getByText('EOA · EIP-7702 委托')).toBeVisible()
+  await expect(page.getByText('交易历史 · Etherscan · 小时额度已用完')).toBeVisible()
+  await fits(page)
+})
+
+test('holdings picker exposes BSC, Avalanche and only eligible testnets', async ({ page, app }) => {
+  await button(page, 'Coin balance').click()
+  await button(page, 'Holdings').click()
+  await button(page, /BNB Smart Chain/).click()
+  await expect(page.getByText(/Only preset tokens/)).toBeVisible()
+  await button(page, /Avalanche C-Chain/).click()
+  await button(page, 'Testnet').click()
+  await button(page, 'Base Sepolia · 84532').click()
+  await expect(button(page, 'Base Sepolia · 84532')).toHaveAttribute('aria-pressed', 'true')
+  await fits(page)
+})
+
+test('invalid error bodies and hourly limits give actionable messages', async ({ page, app }) => {
+  const cases = [
+    [429, 'invalid', 'Rate limit reached'],
+    [413, '{}', 'Request too large'],
+    [415, '{}', 'Unsupported request format'],
+    [429, '{"reason":"hourly"}', 'hourly quota reached'],
+  ]
+  let current
+  await page.route('**/api/evmscan/lookup', (route) =>
+    route.fulfill({ status: current[0], body: current[1] }),
+  )
+  await target(page).fill(address)
+  for (current of cases) {
+    await button(page, 'Explore →').click()
+    await expect(page.getByRole('alert')).toContainText(current[2])
+    if (current[1] !== 'invalid') await expect(button(page, 'Retry')).toHaveCount(0)
+  }
+  await fits(page)
+})
+
+test('chat replay follows locale, respects contrast and bounds untrusted links', async ({ page, app }) => {
+  const common = {
+    network: 'Ethereum',
+    chainid: '1',
+    target: address,
+    url: 'https://etherscan.io/address/' + address,
+  }
+  const render = (kind, data) =>
+    page.evaluate((meta) => window.card(meta), {
+      ...common,
+      kind,
+      schemaVersion: 2,
+      meta: { cached: true, fetchedAt: '2026-12-01T01:02:03Z', sources: ['PublicNode'], asOfBlock: '100' },
+      data: { warnings: [], ...data },
+    })
+  await page.emulateMedia({ forcedColors: 'active' })
+  await render('trend', {
+    trend: {
+      blocks: 64,
+      samples: [36, 52, 68, 84, 100].map((block, i) => ({
+        block: String(block),
+        wei: String(i),
+        balance: i + ' ETH',
+      })),
+    },
+  })
+  await expect(page.locator('figure circle')).toHaveCount(5)
+  await expect(page.getByText(/Cached ·/)).toBeVisible()
+  await fits(page)
+  await page.evaluate(() => window.setLocale('zh'))
+  await expect(page.locator('figcaption')).toContainText('原生余额')
+  await render('holdings', {
+    holdings: {
+      scope: 'presets',
+      total: 1,
+      items: [{ symbol: 'USDT', contract: address, name: 'Tether', amount: '1' }],
+    },
+  })
+  await expect(page.getByText('USDT')).toBeVisible()
+  await fits(page)
+  const tx = { from: address, to: null, hash: '0x' + 'f'.repeat(64), attemptedValue: '1 ETH', failed: false }
+  await render('address', { recentTransactions: { status: 'available', count: 1, items: [tx] } })
+  await expect(page.getByText('创建合约')).toBeVisible()
+  await fits(page)
+  await render('address', {
+    recentTransactions: { status: 'available', count: 1, items: [{ ...tx, hash: 'https://example.com' }] },
+  })
+  await expect(page.getByText('创建合约')).toHaveCount(0)
+  await page.evaluate((meta) => window.card(meta), {
+    ...common,
+    kind: 'balance',
+    fields: { 原生余额: '42 ETH' },
+  })
+  await expect(page.getByText('42 ETH')).toBeVisible()
+  expect(app.calls).toHaveLength(0)
 })

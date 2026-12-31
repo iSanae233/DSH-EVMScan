@@ -57,7 +57,7 @@ Search **30 mainnets and 25 testnets** by name or chain ID. Available queries de
 | --- | --- |
 | How much does an address hold? | Check the native coin, pick a token such as USDT or USDC, or enter a custom ERC-20 contract on supported networks. |
 | How do balances compare? | Compare native balances across 2–4 networks, or view a balance trend over the last 64 blocks on supported chains. |
-| What changed recently? | View recent transactions, the first page of ERC-20 holdings, or up to 10 transfers per token standard. |
+| What changed recently? | View recent transactions, ERC-20 holdings, or up to 10 transfers per token standard by default. |
 | Did a transaction succeed? | Paste its transaction hash to inspect status, decoded inputs when available, and the execution fee. |
 | What does a contract do? | Check verification and compiler details. Ask in chat for verified source code or the ABI. |
 
@@ -71,15 +71,24 @@ Filter by direction or search for a token ID such as `#1946`. Expand a row to co
 
 ## Data and privacy
 
+Chat and the sidebar share the same holdings list, balance chart and recent activity. **Fetched** shows the original lookup time in your time zone. **Cached** means a previous result was reused. A block number appears when known. Activity and account code can come from different snapshots.
+
 Expand **Query details** below the search form to see where queries go and which Etherscan mode is active. **Etherscan Keyless** uses the default service. **Etherscan API** means DSH has loaded your key.
 
 - **Use public addresses and transaction hashes only.** Never enter a private key or recovery phrase. EVMScan cannot sign or broadcast transactions.
-- **Holdings** normally shows the first Blockscout page. If access is blocked, PublicNode checks preset tokens only, including zero balances. Check the coverage count and open the explorer for other assets.
-- The sidebar and chat tool share identical in-flight requests and reuse successful results in process memory for up to 10 seconds (32 entries). Errors and partial holdings are not cached.
-- Queries send identifiers to Etherscan, Blockscout, or public RPC providers. If an Etherscan balance lookup fails, supported networks may retry through PublicNode. Chat queries and results may remain in DSH history and model context.
-- If you hit a rate limit, wait or open the block explorer. A failed lookup does not mean a zero balance. To use your own quota, set `EVMSCAN_ETHERSCAN_KEY` in the DSH host environment and restart DSH. Keep the key out of chat.
+- **Address** and **Contract** summaries check public RPC bytecode where available. An [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) badge links to the delegate. It does not establish ownership, safety or verified source. Empty code is shown as “No bytecode”.
+- **Holdings** uses the first Blockscout page on Ethereum, Optimism, Polygon, Base and Arbitrum One. If access is blocked, it checks preset tokens via RPC. BNB Smart Chain, Avalanche and 14 testnets check presets directly. Missing balances are unknown. Zero balances are included.
+- The sidebar and chat tool share identical in-flight requests and by default reuse successful results in process memory for up to 10 seconds (32 entries). Errors and partial holdings are not cached.
+- Queries send identifiers to Etherscan, Blockscout, or public RPC providers. If Etherscan fails, 7 mainnets and 25 testnets can retry native balances via RPC. The five Blockscout networks can also retry recent transactions through Blockscout. Chat queries and results may remain in DSH history and model context.
+- If you hit a rate limit, wait or open the block explorer. A failed lookup does not mean a zero balance. DSH can supply an `api-key` record named `evmscan/etherscan`. If no record is available, set `EVMSCAN_ETHERSCAN_KEY` in the DSH host environment and restart DSH. Keep the key out of chat.
 
 [Detailed guide and network list (Chinese)](docs/guide.zh.md) · [Contributing](https://github.com/iSanae233/DSH-EVMScan/blob/main/CONTRIBUTING.md) · [Changelog](https://github.com/iSanae233/DSH-EVMScan/blob/main/CHANGELOG.md)
+
+## Configuration and integrations
+
+The default setup needs no key. To change limits, add an override for `id: evmscan` in your DSH profile patch. See the [configuration example](docs/guide.zh.md#插件配置). Never put a secret in the patch.
+
+Tool text and sidebar responses use `schemaVersion: 2`. Read `data` for results and warnings, `meta` for provenance, and `data.page.nextOffset` for contract pagination. Old chat cards remain readable. The direct JavaScript result retains deprecated display fields during 1.8.x.
 
 ## License and credits
 

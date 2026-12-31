@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { lookup, apply, networks, coins, handleRequest } from './index.js'
+import { Config, lookup, apply, networks, coins, handleRequest } from './index.js'
 
 const address = '0x' + 'a'.repeat(40)
 const target = '0x' + 'b'.repeat(64)
@@ -69,7 +69,11 @@ test('contract pagination and replay metadata', async (t) => {
   const v = await tool.execute(args)
   assert.deepEqual(v.details, { section: 'source', offset: 4000, text: 'x', nextOffset: null })
   assert.equal(tool.output.presentationMeta(args, v).details, undefined)
-  assert.deepEqual(JSON.parse(tool.output.render(args, v)[0].text), v)
+  const json = JSON.parse(tool.output.render(args, v)[0].text)
+  assert.equal(json.schemaVersion, 2)
+  assert.deepEqual(json.data.page, v.details)
+  assert.equal(json.fields, undefined)
+  assert.equal(tool.output.presentationMeta(args, v).data.page, undefined)
 })
 test('client registers exact tool key and refuses foreign links', () => {
   let Card
@@ -227,12 +231,14 @@ test('trend samples exact blocks and keeps wei precision', async (t) => {
   )
 })
 test('RPC chain identity required for fallback', async (t) => {
+  const { lookup } = await import('./index.js?wrong-chain')
   t.mock.method(globalThis, 'fetch', async (url) =>
     url.includes('etherscan') ? new Response('', { status: 403 }) : Response.json({ id: 1, result: '0x38' }),
   )
   await assert.rejects(lookup({ kind: 'balance', target: address }), /RPC 网络不匹配/)
 })
 test('fallback reports provider, cancellation stops requests', async (t) => {
+  const { lookup } = await import('./index.js?cold')
   t.mock.method(globalThis, 'fetch', async (url, init) =>
     url.includes('etherscan')
       ? new Response('', { status: 403 })
@@ -241,7 +247,7 @@ test('fallback reports provider, cancellation stops requests', async (t) => {
   const args = { kind: 'balance', target: address }
   assert.equal((await lookup(args)).source, 'PublicNode')
   await assert.rejects(lookup(args, { signal: AbortSignal.abort() }), { name: 'AbortError' })
-  assert.equal(fetch.mock.callCount(), 3)
+  assert.equal(fetch.mock.callCount(), 4)
 })
 test('NFT quantities and token ID are independent', async (t) => {
   const nft = {
@@ -381,7 +387,11 @@ test('Sepolia presets and explicit ERC-20 addresses use the selected testnet onl
   assert.equal(v.source, 'ethereum-sepolia-rpc.publicnode.com')
   expected = address
   assert.equal((await lookup({ ...args, kind: 'token', token: address })).fields.币种, 'ERC-20')
-  assert.equal(rpc.mock.callCount(), 8)
+  assert.equal(rpc.mock.callCount(), 7)
+  assert.equal(
+    rpc.mock.calls.filter((c) => JSON.parse(c.arguments[1].body).method === 'eth_chainId').length,
+    1,
+  )
 })
 function sidebar(fetch) {
   const slots = {},
@@ -419,6 +429,7 @@ function sidebar(fetch) {
     __ModuleLoader__: {
       load({ factory }) {
         factory(() => react).apply({
+          locale: { getSnapshot: () => ({ active: root.lang }) },
           slots: {
             inject: (_, f) => f(),
             register: (entry, c) => {
@@ -709,7 +720,7 @@ test('hourly quota returns 429 without retrying or exposing upstream content', a
   await handleRequest(req, res)
   assert.equal(fetch.mock.callCount(), 1)
   assert.equal(res.statusCode, 429)
-  assert.deepEqual(res.body, { error: 429 })
+  assert.deepEqual(res.body, { error: 429, reason: 'hourly' })
 })
 
 test('DSH can resolve the localized plugin display names', () => {
@@ -858,7 +869,10 @@ test('route separates unsupported queries, timeouts, rate limits, and missing tr
     }
     await handleRequest(req, res)
     assert.equal(res.statusCode, status)
-    assert.deepEqual(res.body, status === 429 ? { error: 429, reason: 'rate' } : { error: status })
+    assert.deepEqual(res.body, {
+      error: status,
+      reason: { 400: 'invalid', 404: 'not_found', 422: 'unsupported', 429: 'rate', 504: 'timeout' }[status],
+    })
   }
 })
 
@@ -977,4 +991,620 @@ test('last caller cancellation stops the provider and a new query starts fresh',
   await assert.rejects(task, { name: 'AbortError' })
   assert.equal(signal.aborted, true)
   assert.deepEqual((await tool.execute(args)).details, [])
+})
+
+test('delegation is exact, preserved in chat metadata, and never resolved as verified source', async (t) => {
+  const delegate = '0x' + 'c'.repeat(40)
+  let code = '0xef0100' + delegate.slice(2)
+  let tool
+  apply({
+    tools: {
+      register(def) {
+        tool = def
+      },
+    },
+  })
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const { method, params } = JSON.parse(init.body)
+    calls.push(method)
+    if (method === 'tools/call') {
+      const result = params.name === 'get_native_balance' ? '0' : []
+      return Response.json({ id: 1, result: { structuredContent: { data: { ok: true, result } } } })
+    }
+    if (method === 'eth_getCode') assert.deepEqual(params, [address, 'latest'])
+    return Response.json({ id: 1, result: method === 'eth_chainId' ? '0x1' : code })
+  })
+  const contract = await lookup({ kind: 'contract', target: address })
+  assert.deepEqual(contract.account, { type: 'delegated-eoa', delegate })
+  assert.equal(contract.fields.合约, undefined)
+  assert.ok(!calls.includes('tools/call'))
+  assert.deepEqual(tool.output.presentationMeta({}, contract).data.account, contract.account)
+  for (const [value, type] of [
+    [code, 'delegated-eoa'],
+    ['0x', 'no-code'],
+    ['0x' + 'ab'.repeat(1024), 'contract'],
+    [code + '00', 'contract'],
+    ['0xef0100f', undefined],
+    ['0xzz', undefined],
+    ['0x' + 'aa'.repeat(65537), undefined],
+  ]) {
+    code = value
+    const v = await lookup({ kind: 'address', target: address })
+    assert.equal(v.account?.type, type)
+    assert.equal(v.fields.原生余额, '0 ETH')
+    if (!type) assert.equal(v.warnings[0].method, 'eth_getCode')
+  }
+  const other = Object.keys(networks).find((id) => !coins[id] && !networks[id][0].endsWith('Testnet'))
+  calls.length = 0
+  assert.equal((await lookup({ kind: 'address', target: address, chainid: other })).account, undefined)
+  assert.deepEqual(calls, ['tools/call', 'tools/call'])
+})
+
+test('history falls back to validated recent Blockscout transactions and reports both provider failures', async (t) => {
+  let status = 200
+  const row = {
+    from: { hash: address },
+    to: null,
+    hash: target,
+    timestamp: '2023-11-14T22:13:20Z',
+    value: '1',
+    status: 'error',
+    method: 'transfer',
+  }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('blockscout')) {
+      assert.equal(url, 'https://eth.blockscout.com/api/v2/addresses/' + address + '/transactions')
+      assert.equal(init.redirect, 'error')
+      return Response.json({ items: Array(6).fill(row) }, { status })
+    }
+    const { method, params } = JSON.parse(init.body)
+    if (method !== 'tools/call')
+      return Response.json({ id: 1, result: method === 'eth_chainId' ? '0x1' : '0x' })
+    const data =
+      params.name === 'get_transactions'
+        ? { ok: false, details: { rateLimitScope: 'hourly' } }
+        : { ok: true, result: '1' }
+    return Response.json({ id: 1, result: { structuredContent: { data } } })
+  })
+  const run = () => lookup({ kind: 'address', target: address })
+  const v = await run()
+  assert.equal(v.details.length, 5)
+  assert.equal(v.details[0].timeStamp, '1700000000')
+  assert.equal(v.details[0].failed, true)
+  assert.match(v.source, /Blockscout/)
+  assert.deepEqual(v.warnings, [{ method: 'get_transactions', provider: 'Etherscan', code: 'hourly' }])
+  row.from.hash = '0x' + 'c'.repeat(40)
+  assert.equal((await run()).fields.最近普通交易, '未知')
+  status = 504
+  const failed = await run()
+  assert.equal(failed.fields.最近普通交易, '未知')
+  assert.equal(failed.details, undefined)
+  assert.equal(failed.warnings[1].code, 'timeout')
+})
+
+test('preset holdings use bounded batches, network-specific precision and expiring chain checks', async (t) => {
+  const { lookup } = await import('./index.js?holdings-cache')
+  let now = Date.now(),
+    active = 0,
+    peak = 0
+  t.mock.method(Date, 'now', () => now)
+  const methods = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('blockscout')) return new Response('', { status: 403 })
+    const { method, params } = JSON.parse(init.body)
+    methods.push(method)
+    const id = url.includes('bsc-') ? 56 : url.includes('avalanche-') ? 43114 : 1
+    if (method === 'eth_chainId') return Response.json({ id: 1, result: '0x' + id.toString(16) })
+    if (method === 'eth_blockNumber') return Response.json({ id: 1, result: '0x10' })
+    assert.equal(params[1], '0x10')
+    assert.match(params[0].data, /^0x70a08231/)
+    peak = Math.max(peak, ++active)
+    await new Promise((resolve) => setImmediate(resolve))
+    active--
+    return Response.json({ id: 1, result: '0x' + '0'.repeat(64) })
+  })
+  const read = (chainid) => lookup({ kind: 'holdings', target: address, chainid })
+  for (const [id, precision] of [
+    ['56', 18],
+    ['43114', 6],
+    ['1', 6],
+  ]) {
+    const result = await read(id)
+    assert.equal(result.source, 'PublicNode')
+    assert.equal(result.details.length, Object.keys(coins[id]).length)
+    assert.equal(result.details[0].decimals, precision)
+    assert.ok(result.details.every((item) => item.amount === '0'))
+  }
+  assert.equal(peak, 3)
+  assert.equal(methods.filter((m) => m === 'eth_call').length, 10)
+  await read('1')
+  assert.equal(methods.filter((m) => m === 'eth_chainId').length, 3)
+  now += 60001
+  await read('1')
+  assert.equal(methods.filter((m) => m === 'eth_chainId').length, 4)
+})
+
+test('Base Sepolia native fallback and preset holdings verify the testnet RPC', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('etherscan')) return new Response('', { status: 403 })
+    assert.equal(url, 'https://sepolia.base.org')
+    const { method, params } = JSON.parse(init.body)
+    const values = { eth_chainId: '0x14a34', eth_blockNumber: '0x30', eth_getBalance: '0x1' }
+    return Response.json({
+      id: 1,
+      result: values[method] ?? '0x' + (params[0].data === '0x313ce567' ? '6' : '1').padStart(64, '0'),
+    })
+  })
+  const args = { chainid: '84532', target: address }
+  const balance = await lookup({ ...args, kind: 'balance' })
+  assert.equal(balance.source, 'sepolia.base.org')
+  assert.match(balance.fields.原生余额, /0001 ETH$/)
+  const holdings = await lookup({ ...args, kind: 'holdings' })
+  assert.equal(holdings.source, 'sepolia.base.org')
+  assert.equal(holdings.details[0].amount, '0.000001')
+})
+
+test('all request errors include a stable reason', async () => {
+  for (const [method, type, body, status, reason] of [
+    ['GET', 'application/json', '', 405, 'method'],
+    ['POST', 'text/plain', '', 415, 'content_type'],
+    ['POST', 'application/json', 'x'.repeat(1025), 413, 'too_large'],
+  ]) {
+    const res = {
+      once() {},
+      setHeader() {},
+      end(value) {
+        this.body = JSON.parse(value)
+      },
+    }
+    await handleRequest(
+      {
+        method,
+        headers: { 'content-type': type, 'x-evmscan': '1' },
+        async *[Symbol.asyncIterator]() {
+          yield body
+        },
+      },
+      res,
+    )
+    assert.deepEqual(res.body, { error: status, reason })
+  }
+})
+
+test('preset precision expires, never reuses failures, and cancellations stop subsequent batches', async (t) => {
+  const { lookup } = await import('./index.js?metadata-cache')
+  const args = { kind: 'holdings', chainid: '97', target: address }
+  let now = Date.now(),
+    precisions = 0,
+    balances = 0
+  const ctrl = new AbortController()
+  t.mock.method(Date, 'now', () => now)
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('blockscout')) return new Response('', { status: 403 })
+    const { method, params } = JSON.parse(init.body)
+    if (method === 'eth_chainId')
+      return Response.json({ id: 1, result: url.includes('ethereum') ? '0x1' : '0x61' })
+    if (method === 'eth_blockNumber') return Response.json({ id: 1, result: '0x22' })
+    if (url.includes('ethereum')) {
+      balances++
+      ctrl.abort()
+    }
+    const precision = params[0].data === '0x313ce567'
+    if (precision && ++precisions === 1) return Response.json({ id: 1, result: '0x' })
+    return Response.json({ id: 1, result: '0x' + (precision ? '12' : '1').padStart(64, '0') })
+  })
+  await assert.rejects(lookup(args), { status: 502 })
+  await lookup(args)
+  await lookup(args)
+  assert.equal(precisions, 2)
+  now += 300001
+  await lookup(args)
+  assert.equal(precisions, 3)
+  await assert.rejects(lookup({ ...args, chainid: '1' }, { signal: ctrl.signal }), { name: 'AbortError' })
+  assert.ok(balances > 0 && balances <= 3)
+})
+
+test('secondary timeouts preserve primary values without exposing upstream text', async (t) => {
+  mock(t, tx, new DOMException('hidden provider text', 'TimeoutError'))
+  const v = await lookup({ kind: 'tx', target })
+  assert.equal(v.fields.状态, '暂无回执')
+  assert.deepEqual(v.warnings, [
+    { provider: 'Etherscan', method: 'get_transaction_receipt', code: 'timeout' },
+  ])
+  assert.ok(!JSON.stringify(v).includes('hidden provider text'))
+})
+
+function installed(config, credentials) {
+  let tool, route
+  apply(
+    {
+      tools: {
+        register(def) {
+          tool = def
+        },
+      },
+      inject([key], fn) {
+        if (key === 'credentials' && !credentials) return
+        fn({
+          effect: (run) => run(),
+          credentials,
+          webServer: {
+            register: (r) => {
+              route = r
+            },
+          },
+        })
+      },
+    },
+    config,
+  )
+  return {
+    tool,
+    async post(args) {
+      let body
+      await route.handler(
+        {
+          headers: { 'content-type': 'application/json', 'x-evmscan': '1' },
+          method: 'POST',
+          async *[Symbol.asyncIterator]() {
+            yield JSON.stringify(args)
+          },
+        },
+        {
+          once() {},
+          setHeader() {},
+          end(v) {
+            body = JSON.parse(v)
+          },
+        },
+      )
+      return body
+    },
+  }
+}
+
+test('Config validates limits and applies one policy to both entry points', async (t) => {
+  const { validate } = Config['~standard']
+  assert.equal(validate({}).value.requestTimeoutMs, 25000)
+  for (const bad of [
+    { trendBlocks: 5 },
+    { transferLimit: 51 },
+    { cacheTtlMs: -1 },
+    { maxResponseBytes: 8000001 },
+    { apiKey: 'secret' },
+    { enableBlockscoutFallback: 0 },
+  ])
+    assert.ok(validate(bad).issues)
+  const { tool, post } = installed({
+    enableBlockscoutFallback: false,
+    enablePublicNodeFallback: false,
+    cacheMaxEntries: 0,
+  })
+  const catalog = await post({ kind: 'networks' })
+  for (const key of ['holdings', 'scouts', 'rpc']) assert.deepEqual(catalog[key], [])
+  assert.deepEqual(catalog.coins, {})
+  mock(t, '1', '2')
+  const args = { kind: 'balance', target: address }
+  assert.equal((await tool.execute(args)).data.nativeBalance.wei, '1')
+  assert.equal((await post(args)).data.nativeBalance.wei, '2')
+  assert.equal((await post({ ...args, kind: 'holdings' })).error, 422)
+  await assert.rejects(tool.execute({ ...args, kind: 'trend' }), { status: 422 })
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('host credential stays out of results and failures, cached reads preserve timestamp', async (t) => {
+  let key = 'test-credential',
+    fail = false
+  const { tool, post } = installed(
+    {},
+    {
+      async readRecord(id) {
+        assert.equal(id, 'evmscan/etherscan')
+        if (fail) throw Error(key)
+        return { kind: 'api-key', key }
+      },
+    },
+  )
+  const args = { kind: 'balance', target: address }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://mcp.etherscan.io/mcp')
+    assert.equal(init.headers.Authorization, 'Bearer ' + key)
+    assert.ok(!init.body.includes(key))
+    return Response.json({ id: 1, result: { structuredContent: { data: { ok: true, result: '42' } } } })
+  })
+  const catalog = await post({ kind: 'networks' })
+  assert.equal(catalog.keyed, true)
+  const value = await tool.execute(args)
+  const cached = await post(args)
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.deepEqual(cached.meta, { ...value.meta, cached: true })
+  assert.equal(value.meta.cached, false)
+  assert.equal(cached.fields, undefined)
+  assert.ok(
+    !JSON.stringify([value, cached, catalog, tool.output.presentationMeta(args, value)]).includes(key),
+  )
+  key = 'new-credential'
+  await tool.execute({ ...args, chainid: '10' })
+  assert.equal(fetch.mock.callCount(), 2)
+  fail = true
+  await assert.rejects(tool.execute(args), { message: 'evmscan.unavailable' })
+  assert.deepEqual(await post(args), { error: 502, reason: 'unavailable' })
+})
+
+test('v2 data keys, JSON schema and card bounds for every query', async (t) => {
+  const { tool } = installed({ transferLimit: 1, addressTxLimit: 1, trendBlocks: 32 })
+  const schema = tool.output.schema
+  const validate = process.env.DSH_SCHEMA_MODULE
+    ? (await import(process.env.DSH_SCHEMA_MODULE)).validateJsonSchemaValue
+    : null
+  const item = {
+    from: address,
+    to: address,
+    hash: target,
+    value: '1',
+    tokenDecimal: '0',
+    contractAddress: address,
+    tokenID: '42',
+  }
+  const records = {
+    get_native_balance: '1',
+    get_transactions: [item, item],
+    get_transaction_by_hash: tx,
+    get_transaction_receipt: {
+      transactionHash: target,
+      status: '0x1',
+      gasUsed: '1',
+      effectiveGasPrice: '1',
+      logs: [],
+    },
+    get_contract_source: [{ SourceCode: 'text' }],
+    get_token_transfers: [item, item],
+  }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.includes('blockscout')) return Response.json({ items: [] })
+    const { method, params } = JSON.parse(init.body)
+    if (method === 'tools/call')
+      return Response.json({
+        id: 1,
+        result: { structuredContent: { data: { ok: true, result: records[params.name] } } },
+      })
+    const rpc = {
+      eth_getCode: '0x',
+      eth_chainId: '0x1',
+      eth_getBalance: '0x1',
+      eth_blockNumber: '0x80',
+      eth_call: '0x' + '0'.repeat(63) + '1',
+    }
+    return Response.json({ id: 1, result: rpc[method] })
+  })
+  const keys = {
+    address: ['account', 'nativeBalance', 'recentTransactions'],
+    balance: ['nativeBalance'],
+    token: ['token'],
+    tx: ['transaction'],
+    contract: ['account', 'contract'],
+    holdings: ['holdings'],
+    trend: ['trend'],
+    transfers: ['transfers'],
+    erc721: ['transfers'],
+    erc1155: ['transfers'],
+  }
+  assert.deepEqual(Object.keys(keys).sort(), [...schema.properties.kind.enum].sort())
+  for (const [kind, expected] of Object.entries(keys)) {
+    const args = {
+      kind,
+      target: kind === 'tx' ? target : address,
+      ...(kind === 'token' ? { token: address } : {}),
+    }
+    const v = await tool.execute(args)
+    const output = JSON.parse(tool.output.render(args, v)[0].text)
+    assert.deepEqual(Object.keys(output), schema.required)
+    assert.equal(output.schemaVersion, 2)
+    assert.deepEqual(Object.keys(output.data).sort(), [...expected, 'warnings'].sort())
+    assert.deepEqual(Object.keys(output.meta).sort(), ['asOfBlock', 'cached', 'fetchedAt', 'sources'])
+    assert.ok(Number.isFinite(Date.parse(output.meta.fetchedAt)))
+    assert.doesNotMatch(JSON.stringify(output), /[一-龥]/u)
+    if (validate) assert.deepEqual(validate(schema, output), [], kind)
+    const card = tool.output.presentationMeta(args, v)
+    assert.deepEqual(card, output)
+    if (kind === 'trend')
+      assert.deepEqual(
+        card.data.trend.samples.map((s) => s.block),
+        ['96', '104', '112', '120', '128'],
+      )
+    if (kind === 'address') assert.equal(card.data.recentTransactions.count, 1)
+    if (card.data.transfers) assert.equal(card.data.transfers.items.length, 1)
+    if (kind === 'holdings') {
+      v.data.holdings.items = [{ name: 'x'.repeat(50000) }]
+      const brief = tool.output.presentationMeta(args, v)
+      assert.equal(brief.truncated, true)
+      assert.ok(JSON.stringify(brief).length < 1024)
+    }
+  }
+})
+
+test('a stalled optional RPC cannot consume the primary lookup budget', async (t) => {
+  const { tool } = installed({ requestTimeoutMs: 1000 })
+  t.mock.method(globalThis, 'fetch', async (url, { signal, body }) => {
+    if (!url.includes('etherscan'))
+      return new Promise((_, reject) => {
+        const timer = setTimeout(() => reject(Error('RPC stalled')), 1500)
+        signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer)
+            reject(signal.reason)
+          },
+          { once: true },
+        )
+      })
+    signal.throwIfAborted()
+    const result = JSON.parse(body).params.name === 'get_native_balance' ? '7' : []
+    return Response.json({ id: 1, result: { structuredContent: { data: { ok: true, result } } } })
+  })
+  const { data } = await tool.execute({ kind: 'address', target: address })
+  assert.equal(data.nativeBalance.wei, '7')
+  assert.equal(data.warnings[0].code, 'timeout')
+})
+
+test('credential reads honor cancellation and timeout, including the catalog', async (t) => {
+  const { tool, post } = installed({ requestTimeoutMs: 1000 }, { readRecord: () => new Promise(() => {}) })
+  mock(t)
+  const args = { kind: 'balance', target: address }
+  const controller = new AbortController()
+  const pending = tool.execute(args, { signal: controller.signal })
+  controller.abort()
+  const timer = setTimeout(() => {}, 2000)
+  try {
+    await assert.rejects(pending, { name: 'AbortError' })
+    const [catalog, lookup] = await Promise.all([post({ kind: 'networks' }), post(args)])
+    assert.equal(catalog.keyed, null)
+    assert.ok(catalog.networks['1'])
+    assert.deepEqual(lookup, { error: 504, reason: 'timeout' })
+    assert.equal(fetch.mock.callCount(), 0)
+  } finally {
+    clearTimeout(timer)
+  }
+})
+
+test('deadline during retry backoff retains the timeout reason', async (t) => {
+  const { post } = installed({ requestTimeoutMs: 1000 })
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response('', { status: 429, headers: { 'Retry-After': '2' } }),
+  )
+  assert.deepEqual(await post({ kind: 'transfers', target: address }), { error: 504, reason: 'timeout' })
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('RPC and Blockscout queries do not depend on the credential service', async (t) => {
+  const credentials = {
+    readRecord: t.mock.fn(async () => {
+      throw Error('offline')
+    }),
+  }
+  const { tool, post } = installed({}, credentials)
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    if (url.includes('blockscout')) return Response.json({ items: [] })
+    const { method } = JSON.parse(body)
+    return Response.json({
+      id: 1,
+      result: {
+        eth_chainId: '0x1',
+        eth_blockNumber: '0x80',
+        eth_getBalance: '0x1',
+        eth_call: '0x' + '0'.repeat(63) + '1',
+      }[method],
+    })
+  })
+  for (const args of [
+    { kind: 'holdings' },
+    { kind: 'trend' },
+    { kind: 'token', token: address },
+    { kind: 'balance', coin: 'USDC' },
+  ]) {
+    assert.equal((await tool.execute({ ...args, target: address })).schemaVersion, 2)
+  }
+  assert.equal(credentials.readRecord.mock.callCount(), 0)
+  const catalog = await post({ kind: 'networks' })
+  assert.equal(catalog.keyed, null)
+  assert.ok(catalog.rpc.includes('1'))
+})
+
+test('the caller deadline survives out-of-order credential resolution', async (t) => {
+  const deadlines = []
+  t.mock.method(AbortSignal, 'timeout', () => {
+    const ctrl = new AbortController()
+    deadlines.push(ctrl)
+    return ctrl.signal
+  })
+  const credential = Promise.withResolvers()
+  const result = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  let first = true
+  const { tool } = installed(
+    {},
+    {
+      readRecord() {
+        if (first) {
+          first = false
+          return credential.promise
+        }
+      },
+    },
+  )
+  t.mock.method(globalThis, 'fetch', async () => {
+    started.resolve()
+    return result.promise
+  })
+  const args = { kind: 'transfers', target: address }
+  const early = tool.execute(args)
+  const late = tool.execute(args)
+  await started.promise
+  credential.resolve()
+  await new Promise((resolve) => setImmediate(resolve))
+  deadlines[0].abort(new DOMException('Timed out', 'TimeoutError'))
+  result.resolve(Response.json({ id: 1, result: { structuredContent: { data: { ok: true, result: [] } } } }))
+  await assert.rejects(early, { status: 504 })
+  assert.equal((await late).kind, 'transfers')
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('a later waiter can finish after the first caller times out', async (t) => {
+  const deadlines = []
+  t.mock.method(AbortSignal, 'timeout', () => {
+    const ctrl = new AbortController()
+    deadlines.push(ctrl)
+    return ctrl.signal
+  })
+  const result = Promise.withResolvers()
+  let upstream
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    upstream = init.signal
+    return result.promise
+  })
+  const { tool } = installed()
+  const args = { kind: 'transfers', target: address }
+  const early = tool.execute(args)
+  const late = tool.execute(args)
+  deadlines[0].abort(new DOMException('Timed out', 'TimeoutError'))
+  await assert.rejects(early, { status: 504 })
+  assert.equal(upstream.aborted, false)
+  result.resolve(Response.json({ id: 1, result: { structuredContent: { data: { ok: true, result: [] } } } }))
+  assert.equal((await late).kind, 'transfers')
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('stalled receipt and history fallback preserve the transaction and balance', async (t) => {
+  const { tool } = installed({ requestTimeoutMs: 1000, enablePublicNodeFallback: false })
+  t.mock.method(globalThis, 'fetch', async (url, { body, signal }) => {
+    const method = body && JSON.parse(body).params.name
+    if (method === 'get_transactions') return new Response('', { status: 403 })
+    if (method === 'get_native_balance' || method === 'get_transaction_by_hash') {
+      const result = method === 'get_native_balance' ? '7' : tx
+      return Response.json({ id: 1, result: { structuredContent: { data: { ok: true, result } } } })
+    }
+    return new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(Error('stalled')), 1500)
+      signal.addEventListener(
+        'abort',
+        () => {
+          clearTimeout(timer)
+          reject(signal.reason)
+        },
+        { once: true },
+      )
+    })
+  })
+  const [a, b] = await Promise.all([
+    tool.execute({ kind: 'address', target: address }),
+    tool.execute({ kind: 'tx', target }),
+  ])
+  assert.equal(a.data.nativeBalance.wei, '7')
+  assert.equal(a.data.recentTransactions.status, 'unavailable')
+  assert.equal(a.data.warnings.at(-1).provider, 'Blockscout')
+  assert.equal(b.data.transaction.status, 'unavailable')
+  for (const result of [a, b]) assert.equal(result.data.warnings.at(-1).code, 'timeout')
 })

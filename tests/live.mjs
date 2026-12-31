@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { lookup } from '../index.js'
+import { lookup, coins } from '../index.js'
 
 // README example only. Check providers independently so fallback cannot hide an outage.
 delete process.env.EVMSCAN_ETHERSCAN_KEY
@@ -25,5 +25,14 @@ for (const chainid of ['1', '10', '137', '8453', '42161']) {
     if (result.source === 'PublicNode')
       t.diagnostic('Fallback coverage: ' + result.fields['仅预设代币（成功/总数）'])
     assert.equal(result.source, 'Blockscout')
+  })
+}
+
+for (const chainid of ['56', '43114']) {
+  test('PublicNode · preset holdings on ' + chainid, async () => {
+    const result = await lookup({ kind: 'holdings', chainid, target })
+    assert.equal(result.source, 'PublicNode')
+    assert.equal(result.details.length, Object.keys(coins[chainid]).length)
+    assert.ok(result.details.every((t) => t.amount !== null))
   })
 }
