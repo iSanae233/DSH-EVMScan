@@ -5,6 +5,7 @@ import { handleRequest, networks } from '../../index.js'
 const script = buildSync({ entryPoints: ['host.js'], bundle: true, write: false }).outputFiles[0].text
 const origin = 'https://dsh.test/'
 const address = '0x' + 'a'.repeat(40)
+const pagedAddress = '0x' + 'd'.repeat(40)
 const tokenId = '1234567890123456789012345678901234567890'
 const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' })
 const target = (page) => page.getByLabel('Public address', { exact: false })
@@ -73,6 +74,47 @@ const test = base.extend({
             url: 'https://' + host + '/address/' + target,
             fields: { '仅预设代币（成功/总数）': '1/5' },
             details: [{ symbol: 'USDC', name: '', contract: address, amount: '0', raw: '0' }],
+          },
+        })
+      }
+      if (target === pagedAddress && kind === 'transfers') {
+        const page = args.page ?? 1
+        const limit = args.limit ?? 10
+        const item = (n) => ({
+          hash: '0x' + '1'.repeat(64),
+          logIndex: String(n),
+          from: address,
+          to: target,
+          contract: address,
+          timeStamp: '1700000000',
+          symbol: 'TEST',
+          raw: '1',
+          amount: '1',
+          decimals: 0,
+        })
+        const items = page === 1 ? [item(1)] : [item(1), item(2)]
+        return route.fulfill({
+          json: {
+            schemaVersion: 2,
+            network,
+            chainid,
+            kind,
+            target,
+            url: 'https://' + host + '/address/' + target,
+            meta: {
+              fetchedAt: '2026-12-31T00:00:00.000Z',
+              cached: false,
+              sources: ['Etherscan'],
+              asOfBlock: null,
+            },
+            data: {
+              warnings: [],
+              transfers: {
+                standard: 'erc20',
+                items,
+                pagination: { page, limit, hasMore: page === 1, nextPage: page === 1 ? 2 : null },
+              },
+            },
           },
         })
       }
@@ -247,7 +289,8 @@ test('keyboard saves a label without querying and Escape restores focus', async 
   await expect(book).toHaveAttribute('aria-expanded', 'false')
   await book.press('Enter')
   await button(page, /我的账户/).press('Enter')
-  await expect(book).toBeFocused()
+  await expect(target(page)).toBeFocused()
+  await expect(book).toHaveAttribute('aria-expanded', 'false')
   expect(app.calls).toHaveLength(0)
 })
 
@@ -400,4 +443,107 @@ test('chat replay follows locale, respects contrast and bounds untrusted links',
   })
   await expect(page.getByText('42 ETH')).toBeVisible()
   expect(app.calls).toHaveLength(0)
+})
+
+test('load more appends the next transfer page and stops when exhausted', async ({ page, app }) => {
+  await button(page, 'Coin balance').click()
+  await button(page, /^ERC-20 transfers/).click()
+  await target(page).fill(pagedAddress)
+  await button(page, 'Explore →').click()
+  const rows = page.locator('summary').filter({ hasText: 'TEST' })
+  await expect(rows).toHaveCount(1)
+  await button(page, 'Load more').click()
+  await expect(rows).toHaveCount(2)
+  await expect(page.getByText(/Multiple pages · First page/)).toBeVisible()
+  expect(
+    JSON.parse(await page.locator('pre').last().textContent()).map((p) => p.data.transfers.pagination.page),
+  ).toEqual([1, 2])
+  await expect(button(page, 'Load more')).toHaveCount(0)
+  expect(app.calls.at(-1)).toMatchObject({
+    kind: 'transfers',
+    chainid: '1',
+    target: pagedAddress,
+    page: 2,
+    limit: 10,
+  })
+  await fits(page)
+})
+
+test('Escape from a menu item closes query types and restores focus', async ({ page, app }) => {
+  const trigger = button(page, 'Coin balance')
+  await trigger.click()
+  await button(page, 'Address').press('Escape')
+  await expect(trigger).toBeFocused()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  expect(app.calls).toHaveLength(0)
+})
+
+test('unavailable address pages preserve earlier rows and allow retry', async ({ page, app }) => {
+  let attempt = 0
+  await page.route('**/api/evmscan/lookup', (route) => {
+    const { kind, chainid, target, page = 1 } = route.request().postDataJSON()
+    const failed = page === 2 && ++attempt === 1
+    const items = failed
+      ? []
+      : [
+          {
+            from: address,
+            to: null,
+            hash: '0x' + String(page).repeat(64),
+            attemptedValue: page + ' ETH',
+            failed: false,
+          },
+        ]
+    return route.fulfill({
+      json: {
+        schemaVersion: 2,
+        kind,
+        network: 'Ethereum',
+        chainid,
+        target,
+        url: 'https://etherscan.io/address/' + target,
+        meta: { sources: ['Etherscan'] },
+        data: {
+          warnings: [],
+          recentTransactions: {
+            status: failed ? 'unavailable' : 'available',
+            items,
+            count: items.length,
+            pagination: { page, limit: 1, nextPage: page === 1 ? 2 : null },
+          },
+        },
+      },
+    })
+  })
+  await button(page, 'Coin balance').click()
+  await button(page, 'Address').click()
+  await target(page).fill(address)
+  await button(page, 'Explore →').click()
+  await button(page, 'Load more').click()
+  await expect(page.getByRole('alert')).toContainText('Could not load more')
+  await expect(page.getByText('1 ETH', { exact: true })).toBeVisible()
+  await button(page, 'Load more').click()
+  await expect(page.getByText('2 ETH', { exact: true })).toBeVisible()
+  await expect(button(page, 'Load more')).toHaveCount(0)
+  await fits(page)
+})
+
+test('switching addresses cancels the pending transfer page', async ({ page, app }) => {
+  const pending = Promise.withResolvers()
+  await page.route('**/api/evmscan/lookup', (route) => {
+    if (route.request().postDataJSON().page !== 2) return route.fallback()
+    pending.resolve(route)
+  })
+  await button(page, 'Coin balance').click()
+  await button(page, /^ERC-20 transfers/).click()
+  await target(page).fill(pagedAddress)
+  await button(page, 'Explore →').click()
+  await button(page, 'Load more').click()
+  const route = await pending.promise
+  const cancelled = page.waitForEvent('requestfailed', (req) => req === route.request())
+  await target(page).fill(address)
+  await button(page, 'Explore →').click()
+  await cancelled
+  await expect(page.locator('summary').filter({ hasText: 'TEST' })).toHaveCount(0)
+  await expect(button(page, 'Load more')).toHaveCount(0)
 })

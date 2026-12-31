@@ -1,6 +1,6 @@
 {
   "name": "dsh-evmscan",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "license": "MIT",
   "description": "Read-only EVM explorer for DeepSeek Harness. Query balances, transfers, NFTs, transactions and verified contracts.",

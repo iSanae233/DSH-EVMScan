@@ -101,6 +101,7 @@ window.__ModuleLoader__.load({
       余额: 'Balance',
       精度: 'Decimals',
       'ERC-20 持仓（本页）': 'Holdings on page',
+      已加载持仓: 'Loaded holdings',
       还有更多: 'More results',
       '仅预设代币（成功/总数）': 'Presets only (checked/total)',
       是: 'Yes',
@@ -200,28 +201,35 @@ window.__ModuleLoader__.load({
       maxWidth: '100%',
     }
     const action = { ...input, background: accent, color: onAccent, cursor: 'pointer', fontWeight: 600 }
+    const maxRows = 1000
     const transferKinds = ['transfers', 'erc721', 'erc1155']
     const compactId = (id) => (id.length > 16 ? id.slice(0, 6) + '…' + id.slice(-6) : id)
     const smallButton = { ...input, fontSize: 12, padding: '5px 9px', cursor: 'pointer' }
     function Copy({ value, en, field }) {
-      const [feedback, setFeedback] = useState('')
+      const [feedback, setFeedback] = useState(null)
+      useEffect(() => {
+        if (!feedback) return
+        const timer = setTimeout(() => setFeedback(null), 1800)
+        return () => clearTimeout(timer)
+      }, [feedback])
       const label = text(en, 'copy')
       return h(
         'button',
         {
           type: 'button',
           style: smallButton,
+          'aria-live': 'polite',
           'aria-label': field ? label + (en ? ' ' : '') + field : label + ' ' + value,
           onClick: async () => {
             try {
               await navigator.clipboard.writeText(value)
-              setFeedback(value)
+              setFeedback({ value, key: 'copied' })
             } catch {
-              setFeedback('!' + value)
+              setFeedback({ value, key: 'copyManually' })
             }
           },
         },
-        feedback === value ? text(en, 'copied') : feedback === '!' + value ? text(en, 'copyManually') : label,
+        feedback?.value === value ? text(en, feedback.key) : label,
       )
     }
     function localTime(time, en) {
@@ -534,7 +542,7 @@ window.__ModuleLoader__.load({
     }
 
     function Chart({ v, en }) {
-      if (!Array.isArray(v.details) || v.details.length > 50) return null
+      if (!Array.isArray(v.details) || v.details.length > maxRows) return null
       const addr = (x) => typeof x === 'string' && /^0x[0-9a-f]{40}$/i.test(x)
       if (v.kind === 'trend' && v.details.length !== 5) return null
       if (
@@ -810,9 +818,9 @@ window.__ModuleLoader__.load({
         '仅查询本网络的预设代币。',
         'Only preset tokens on this network are checked.',
       ],
-      firstPageOnlyIfBlockscoutIs: [
-        '仅显示首页。Blockscout 受限时尝试通过公共 RPC 查询预设代币。',
-        'First page only. If Blockscout is blocked, public RPC may check preset tokens only.',
+      holdingsFallback: [
+        '首页受限时仅查询预设代币。',
+        'If the first page is blocked, only preset tokens are checked.',
       ],
       neverEnterPrivateKeys: ['请勿输入私钥', 'Never enter private keys'],
       cancel: ['取消', 'Cancel'],
@@ -834,6 +842,13 @@ window.__ModuleLoader__.load({
       retry: ['重试', 'Retry'],
       loading: ['加载中', 'Loading'],
       querying: ['正在查询…', 'Querying…'],
+      rowLimit: [
+        '已显示 1,000 条记录，请在区块浏览器查看其余记录。',
+        'Showing 1,000 records. Open the explorer for more.',
+      ],
+      loadMore: ['加载更多', 'Load more'],
+      loadingMore: ['正在加载…', 'Loading…'],
+      loadMoreFailed: ['加载更多失败，请重试。', 'Could not load more. Try again.'],
       loadingNetworks: ['正在加载网络…', 'Loading networks…'],
       queryFailedCheckInputAndProvider: [
         '查询失败，请核对输入和数据源。',
@@ -868,6 +883,7 @@ window.__ModuleLoader__.load({
         '预览过长，请展开详情查看全部记录。',
         'Preview omitted. Open details for all records.',
       ],
+      firstPage: ['多页结果 · 首页时间 · ', 'Multiple pages · First page · '],
       cached: ['缓存 · ', 'Cached · '],
       fetched: ['查询于 · ', 'Fetched · '],
       resultDetails: [' · 查询详情', ' · Details'],
@@ -947,6 +963,76 @@ window.__ModuleLoader__.load({
         ),
       }
     }
+    function More({ v, show, en }) {
+      const [status, setStatus] = useState('')
+      const controller = useRef(null)
+      useEffect(() => () => controller.current?.abort(), [v])
+      const { kind, target, chainid, data } = v
+      const key = kind === 'address' ? 'recentTransactions' : kind === 'holdings' ? 'holdings' : 'transfers'
+      const current = data?.[key]
+      if (!Array.isArray(current?.items)) return null
+      const { nextCursor, pagination } = current
+      if (current.items.length >= maxRows && current.more)
+        return h('small', { role: 'status' }, text(en, 'rowLimit'))
+      if (!nextCursor && !pagination?.nextPage) return null
+      async function load() {
+        const params = nextCursor
+          ? { cursor: nextCursor }
+          : { page: pagination.nextPage, limit: pagination.limit }
+        controller.current = new AbortController()
+        const { signal } = controller.current
+        setStatus('loading')
+        try {
+          const next = await request({ kind, target, chainid, ...params }, signal)
+          const part = next.data?.[key]
+          if (
+            next.kind !== kind ||
+            next.chainid !== chainid ||
+            next.target !== target ||
+            !Array.isArray(part?.items) ||
+            part.status === 'unavailable' ||
+            (nextCursor && part.scope !== 'page')
+          )
+            throw Error('invalid page')
+          const pages = v.pages ?? [v]
+          if (
+            nextCursor &&
+            part.nextCursor &&
+            pages.some((p) => p.data.holdings.nextCursor === part.nextCursor)
+          )
+            throw Error('repeated cursor')
+          // A transaction can emit identical transfers. Only reconcile events with a log index.
+          function identity(row) {
+            if (kind === 'address') return row.hash.toLowerCase()
+            if (kind === 'holdings') return row.contract.toLowerCase()
+            if (row.logIndex != null)
+              return [row.hash, row.logIndex, row.tokenId, row.raw].join('/').toLowerCase()
+          }
+          const seen = new Set(current.items.map(identity))
+          seen.delete(undefined)
+          const fresh = part.items.filter((row) => !seen.has(identity(row)))
+          if (nextCursor && !fresh.length && part.nextCursor) throw Error('empty page')
+          const items = current.items.concat(fresh).slice(0, maxRows)
+          const merged = { ...part, items, ...(kind === 'address' ? { count: items.length } : {}) }
+          // Match the exact result so a late response can never overwrite a new query.
+          const result = { ...v, pages: [...pages, next], data: { ...data, [key]: merged } }
+          show((old) => old.map((x) => (x === v ? result : x)))
+          setStatus('')
+        } catch {
+          if (!signal.aborted) setStatus('error')
+        }
+      }
+      return h(
+        'div',
+        { style: row },
+        h(
+          'button',
+          { type: 'button', style: smallButton, disabled: status === 'loading', onClick: load },
+          text(en, status === 'loading' ? 'loadingMore' : 'loadMore'),
+        ),
+        status === 'error' && h('small', { role: 'alert' }, text(en, 'loadMoreFailed')),
+      )
+    }
     function Panel() {
       const language = useLanguage()
       const en = language.endsWith('en')
@@ -958,7 +1044,8 @@ window.__ModuleLoader__.load({
         [ids, setIds] = useState(['1', '56', '137'])
       const [results, show] = useState([]),
         [busy, pending] = useState(false),
-        [error, warn] = useState(false)
+        [error, warn] = useState(false),
+        [progress, setProgress] = useState(null)
       const [testnet, setTestnet] = useState(false),
         [search, setSearch] = useState(''),
         [expanded, expand] = useState(false),
@@ -971,8 +1058,11 @@ window.__ModuleLoader__.load({
       const [note, setNote] = useState('')
       const [storageError, storageFailed] = useState(false)
       const [reload, setReload] = useState(0)
+      const modeButton = useRef(null)
       const trigger = useRef(null)
       const bookTrigger = useRef(null)
+      const targetInput = useRef(null)
+      const suppressBookOpen = useRef(false)
       function save(changes) {
         const current = storageError ? prefs : readPrefs()
         const next = { ...current, ...(typeof changes === 'function' ? changes(current) : changes) }
@@ -1181,44 +1271,64 @@ window.__ModuleLoader__.load({
         if (kind === 'balance') setCoin(coin)
         openBook(false)
         if (!retryChain) show([])
-        function report(result) {
-          show((old) =>
-            retryChain ? old.map((v) => (v.chainid === retryChain ? result : v)) : [...old, result],
-          )
-        }
         warn(false)
-        try {
-          let recorded = false
-          for (const chainid of retryChain ? [retryChain] : compare ? ids : [id]) {
-            if (controller.signal.aborted) break
-            const args = {
-              kind: compare ? 'balance' : kind === 'balance' && coin === 'custom' ? 'token' : kind,
-              target: target.trim(),
-              chainid,
-              ...(kind === 'balance' ? (coin === 'custom' ? { token: token.trim() } : { coin }) : {}),
-            }
-            try {
-              const value = await request(args, controller.signal)
-              if (controller.signal.aborted) break
-              if (!recorded && prefs.history && kind !== 'tx' && publicAddress(target)) {
-                save(({ recent }) => ({
-                  recent: [target, ...recent.filter((a) => !same(a, target))].slice(0, 10),
-                }))
-                recorded = true
-              }
-              report(value)
-            } catch (err) {
-              if (!controller.signal.aborted)
-                report({ error: true, reason: err.message, network: networks[chainid][0], chainid })
-            }
+        const chains = retryChain ? [retryChain] : compare ? ids : [id]
+        const slots = []
+        let next = 0
+        let recorded = false
+        setProgress(chains.length > 1 ? chains.length : null)
+        async function runOne(index) {
+          const chainid = chains[index]
+          if (controller.signal.aborted) return
+          const args = {
+            kind: compare ? 'balance' : kind === 'balance' && coin === 'custom' ? 'token' : kind,
+            target: target.trim(),
+            chainid,
+            ...(kind === 'balance' ? (coin === 'custom' ? { token: token.trim() } : { coin }) : {}),
           }
+          let value
+          try {
+            value = await request(args, controller.signal)
+            if (controller.signal.aborted) return
+            if (!recorded && prefs.history && kind !== 'tx' && publicAddress(target)) {
+              save(({ recent }) => ({
+                recent: [target, ...recent.filter((a) => !same(a, target))].slice(0, 10),
+              }))
+              recorded = true
+            }
+          } catch (err) {
+            if (controller.signal.aborted) return
+            value = { error: true, reason: err.message, network: networks[chainid][0], chainid }
+          }
+          if (retryChain) show((old) => old.map((v) => (v.chainid === retryChain ? value : v)))
+          else {
+            slots[index] = value
+            show(slots.filter(Boolean))
+          }
+        }
+        async function worker() {
+          while (!controller.signal.aborted && next < chains.length) await runOne(next++)
+        }
+        try {
+          await Promise.all([worker(), worker()])
         } finally {
           pending(false)
+          setProgress(null)
         }
       }
-      function closeBook() {
+      function closeMenu(e) {
+        if (menu && e.key === 'Escape') {
+          e.stopPropagation()
+          openMenu(false)
+          modeButton.current?.focus()
+        }
+      }
+      function closeBook(focusTarget = false) {
         openBook(false)
-        bookTrigger.current.focus()
+        if (focusTarget) {
+          suppressBookOpen.current = true
+          targetInput.current?.focus()
+        } else bookTrigger.current?.focus()
       }
       function saveFavorite() {
         save(({ favorites }) => ({
@@ -1240,7 +1350,7 @@ window.__ModuleLoader__.load({
               style: { ...smallButton, flex: '1 1 200px', textAlign: 'left', overflowWrap: 'anywhere' },
               onClick: () => {
                 editTarget(address)
-                closeBook()
+                closeBook(true)
               },
             },
             label && h('strong', null, label + ' · '),
@@ -1262,8 +1372,9 @@ window.__ModuleLoader__.load({
           ),
         )
       }
-      const entry = (label, value, set, tx = false) =>
+      const entry = (label, value, set, tx = false, ref) =>
         h('input', {
+          ref,
           disabled: busy,
           style: { ...input, flex: '1 1 245px', fontFamily: 'monospace', boxSizing: 'border-box' },
           required: true,
@@ -1275,6 +1386,10 @@ window.__ModuleLoader__.load({
             if (e.key === 'Escape') openBook(false)
           },
           onFocus: () => {
+            if (suppressBookOpen.current) {
+              suppressBookOpen.current = false
+              return
+            }
             if (set === editTarget && !tx && (prefs.favorites.length || prefs.recent.length)) openBook(true)
           },
           onChange: (e) => {
@@ -1399,7 +1514,9 @@ window.__ModuleLoader__.load({
                     flex: '1 1 180px',
                     fontWeight: 600,
                   },
+                  ref: modeButton,
                   'aria-expanded': menu,
+                  onKeyDown: closeMenu,
                   onClick: () => {
                     openCoins(false)
                     openBook(false)
@@ -1414,6 +1531,7 @@ window.__ModuleLoader__.load({
                 target,
                 editTarget,
                 kind === 'tx',
+                targetInput,
               ),
               kind !== 'tx' &&
                 h(
@@ -1513,6 +1631,7 @@ window.__ModuleLoader__.load({
                   {
                     role: 'group',
                     'aria-label': text(en, 'queryType'),
+                    onKeyDown: closeMenu,
                     style: {
                       display: 'grid',
                       gap: 8,
@@ -1791,7 +1910,7 @@ window.__ModuleLoader__.load({
                   null,
                   !catalog?.scouts?.includes(id)
                     ? text(en, 'onlyPresetTokensOnThisNetwork')
-                    : text(en, 'firstPageOnlyIfBlockscoutIs'),
+                    : text(en, 'holdingsFallback'),
                 )
               : null,
             h(
@@ -1858,7 +1977,9 @@ window.__ModuleLoader__.load({
               'div',
               { role: 'status', style: row },
               h('progress', { 'aria-label': text(en, 'loading') }),
-              busy ? text(en, 'querying') : text(en, 'loadingNetworks'),
+              busy
+                ? text(en, 'querying') + (progress ? ' ' + results.length + '/' + progress : '')
+                : text(en, 'loadingNetworks'),
             ),
           ...results.map((v) =>
             v.error
@@ -1900,8 +2021,12 @@ window.__ModuleLoader__.load({
                   { key: v.chainid, style: { display: 'grid', gap: 10 } },
                   h(Card, {
                     phase: 'result',
-                    block: { meta: v, content: [{ type: 'text', text: JSON.stringify(v, null, 2) }] },
+                    block: {
+                      meta: v,
+                      content: [{ type: 'text', text: JSON.stringify(v.pages ?? v, null, 2) }],
+                    },
                   }),
+                  v.schemaVersion === 2 && h(More, { v, show, en }),
                 ),
           ),
         ),
@@ -1948,7 +2073,7 @@ window.__ModuleLoader__.load({
           })
         else
           Object.assign(fields, {
-            'ERC-20 持仓（本页）': String(details.length),
+            [v.pages ? '已加载持仓' : 'ERC-20 持仓（本页）']: String(details.length),
             还有更多: holdings.more ? '是' : '否',
           })
       }
@@ -2049,7 +2174,7 @@ window.__ModuleLoader__.load({
       const transfers =
         transferKinds.includes(kind) &&
         Array.isArray(v.details) &&
-        v.details.length <= 50 &&
+        v.details.length <= maxRows &&
         v.details.every(
           (t) =>
             t &&
@@ -2164,6 +2289,7 @@ window.__ModuleLoader__.load({
           h(
             'small',
             { style: { display: 'block', marginBlock: 6 } },
+            Array.isArray(v.pages) && text(en, 'firstPage'),
             v.meta.cached ? text(en, 'cached') : text(en, 'fetched'),
             h(
               'time',

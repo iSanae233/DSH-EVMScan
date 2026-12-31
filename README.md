@@ -57,7 +57,7 @@ Search **30 mainnets and 25 testnets** by name or chain ID. Available queries de
 | --- | --- |
 | How much does an address hold? | Check the native coin, pick a token such as USDT or USDC, or enter a custom ERC-20 contract on supported networks. |
 | How do balances compare? | Compare native balances across 2–4 networks, or view a balance trend over the last 64 blocks on supported chains. |
-| What changed recently? | View recent transactions, ERC-20 holdings, or up to 10 transfers per token standard by default. |
+| What changed recently? | View recent transactions, ERC-20 holdings, or transfers per token standard. Defaults stay small (5 address transactions, 10 transfers) and the sidebar can load more pages. |
 | Did a transaction succeed? | Paste its transaction hash to inspect status, decoded inputs when available, and the execution fee. |
 | What does a contract do? | Check verification and compiler details. Ask in chat for verified source code or the ABI. |
 
@@ -77,8 +77,9 @@ Expand **Query details** below the search form to see where queries go and which
 
 - **Use public addresses and transaction hashes only.** Never enter a private key or recovery phrase. EVMScan cannot sign or broadcast transactions.
 - **Address** and **Contract** summaries check public RPC bytecode where available. An [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) badge links to the delegate. It does not establish ownership, safety or verified source. Empty code is shown as “No bytecode”.
-- **Holdings** uses the first Blockscout page on Ethereum, Optimism, Polygon, Base and Arbitrum One. If access is blocked, it checks preset tokens via RPC. BNB Smart Chain, Avalanche and 14 testnets check presets directly. Missing balances are unknown. Zero balances are included.
-- The sidebar and chat tool share identical in-flight requests and by default reuse successful results in process memory for up to 10 seconds (32 entries). Errors and partial holdings are not cached.
+- Pages are fetched separately. New activity can shift page boundaries. Transfers without a log index may overlap because one transaction can emit identical events. Expand Details to inspect the original pages.
+- **Holdings** supports Blockscout pagination on Ethereum, Optimism, Polygon, Base and Arbitrum One. If the first page is blocked, it checks preset tokens via RPC. The sidebar displays up to 1,000 records per query. BNB Smart Chain, Avalanche and 14 testnets check presets directly. Missing balances are unknown. Zero balances are included.
+- The sidebar and chat tool share identical in-flight requests and by default reuse successful results in process memory for up to 10 seconds (32 entries). Errors and partial holdings are not cached; an optional account-code timeout alone does not block caching the primary data.
 - Queries send identifiers to Etherscan, Blockscout, or public RPC providers. If Etherscan fails, 7 mainnets and 25 testnets can retry native balances via RPC. The five Blockscout networks can also retry recent transactions through Blockscout. Chat queries and results may remain in DSH history and model context.
 - If you hit a rate limit, wait or open the block explorer. A failed lookup does not mean a zero balance. DSH can supply an `api-key` record named `evmscan/etherscan`. If no record is available, set `EVMSCAN_ETHERSCAN_KEY` in the DSH host environment and restart DSH. Keep the key out of chat.
 
@@ -88,7 +89,7 @@ Expand **Query details** below the search form to see where queries go and which
 
 The default setup needs no key. To change limits, add an override for `id: evmscan` in your DSH profile patch. See the [configuration example](docs/guide.zh.md#插件配置). Never put a secret in the patch.
 
-Tool text and sidebar responses use `schemaVersion: 2`. Read `data` for results and warnings, `meta` for provenance, and `data.page.nextOffset` for contract pagination. Old chat cards remain readable. The direct JavaScript result retains deprecated display fields during 1.8.x.
+Tool text and sidebar responses use `schemaVersion: 2`. Read `data` for results and warnings, `meta` for provenance, `data.page.nextOffset` for contract text, `data.transfers.pagination` / `data.recentTransactions.pagination` for `page`/`limit` paging (max 20 pages), and `data.holdings.nextCursor` for Blockscout holdings. Old chat cards remain readable. The direct JavaScript result retains deprecated display fields during 1.9.x.
 
 ## License and credits
 

@@ -576,6 +576,7 @@ test('transfer cards preserve IDs and filter promotions without dropping the und
   const react = {
     useSyncExternalStore: (_, snapshot) => snapshot(),
     createElement: (tag, props, ...children) => ({ tag, props, children }),
+    useEffect() {},
     useState(value) {
       const i = cursor++
       return [states[i] ?? value, (next) => (states[i] = next)]
@@ -1149,7 +1150,7 @@ test('all request errors include a stable reason', async () => {
   for (const [method, type, body, status, reason] of [
     ['GET', 'application/json', '', 405, 'method'],
     ['POST', 'text/plain', '', 415, 'content_type'],
-    ['POST', 'application/json', 'x'.repeat(1025), 413, 'too_large'],
+    ['POST', 'application/json', 'x'.repeat(3073), 413, 'too_large'],
   ]) {
     const res = {
       once() {},
@@ -1607,4 +1608,199 @@ test('stalled receipt and history fallback preserve the transaction and balance'
   assert.equal(a.data.warnings.at(-1).provider, 'Blockscout')
   assert.equal(b.data.transaction.status, 'unavailable')
   for (const result of [a, b]) assert.equal(result.data.warnings.at(-1).code, 'timeout')
+})
+
+test('v1.9 paginated transfers and address history keep bounded params', async (t) => {
+  const { tool } = installed({ transferLimit: 2, addressTxLimit: 2 })
+  assert.deepEqual(
+    Object.keys(tool.parameters.properties).filter((k) => ['page', 'limit', 'cursor'].includes(k)),
+    ['page', 'limit', 'cursor'],
+  )
+  const calls = []
+  const item = {
+    from: address,
+    to: address,
+    hash: target,
+    timeStamp: '1',
+    value: '1',
+    tokenDecimal: '0',
+    contractAddress: address,
+    tokenSymbol: 'TKN',
+    logIndex: '0',
+    tokenID: '1',
+  }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const body = JSON.parse(init.body)
+    if (body.method !== 'tools/call') throw Error('unexpected rpc ' + body.method)
+    calls.push({ name: body.params.name, args: body.params.arguments })
+    const result =
+      body.params.name === 'get_token_transfers'
+        ? [item, item, item]
+        : body.params.name === 'get_transactions'
+          ? [item, item]
+          : '0'
+    return Response.json({ id: 1, result: { structuredContent: { data: { ok: true, result } } } })
+  })
+  const transfers = await tool.execute({ kind: 'transfers', target: address, page: 2, limit: 3 })
+  assert.equal(calls[0].name, 'get_token_transfers')
+  assert.equal(calls[0].args.page, 2)
+  assert.equal(calls[0].args.offset, 3)
+  assert.deepEqual(transfers.data.transfers.pagination, {
+    page: 2,
+    limit: 3,
+    hasMore: true,
+    nextPage: 3,
+  })
+  assert.equal(transfers.data.transfers.items.length, 3)
+  assert.equal(transfers.data.transfers.items[0].logIndex, '0')
+
+  const last = await tool.execute({ kind: 'transfers', target: address, page: 20, limit: 3 })
+  assert.deepEqual(last.data.transfers.pagination, {
+    page: 20,
+    limit: 3,
+    hasMore: false,
+    nextPage: null,
+  })
+
+  calls.length = 0
+  const addressPage = await tool.execute({ kind: 'address', target: address, page: 2, limit: 2 })
+  const txCall = calls.find((c) => c.name === 'get_transactions')
+  assert.equal(txCall.args.page, 2)
+  assert.equal(txCall.args.offset, 2)
+  assert.deepEqual(addressPage.data.recentTransactions.pagination, {
+    page: 2,
+    limit: 2,
+    hasMore: true,
+    nextPage: 3,
+  })
+  for (const bad of [
+    { page: 0 },
+    { page: 21 },
+    { limit: 0 },
+    { limit: 51 },
+    { kind: 'balance', page: 2 },
+    { cursor: 'x' },
+  ]) {
+    await assert.rejects(tool.execute({ kind: 'transfers', target: address, ...bad }), { status: 400 })
+  }
+})
+
+test('Blockscout holdings cursor round-trips safely', async (t) => {
+  const urls = []
+  let tool
+  apply({ tools: { register: (def) => (tool = def) } })
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(String(url))
+    return Response.json(
+      urls.length === 1
+        ? {
+            items: [
+              {
+                token: { address_hash: address, symbol: 'USDC', name: 'USD Coin', decimals: '6' },
+                value: '12',
+              },
+            ],
+            next_page_params: { id: 42, name: 'USDC' },
+          }
+        : { items: [], next_page_params: null },
+    )
+  })
+  const first = await tool.execute({ kind: 'holdings', target: address })
+  const cursor = first.data.holdings.nextCursor
+  assert.equal(typeof cursor, 'string')
+  assert.equal(first.data.holdings.more, true)
+  assert.match(urls[0], /\/api\/v2\/addresses\/0x[a]+\/tokens\?type=ERC-20$/)
+  const second = await tool.execute({ kind: 'holdings', target: address, cursor })
+  assert.equal(urls.length, 2)
+  assert.match(urls[1], /[?&]id=42(?:&|$)/)
+  assert.match(urls[1], /name=USDC/)
+  assert.equal(second.data.holdings.nextCursor, null)
+  assert.equal(second.data.holdings.more, false)
+  await assert.rejects(tool.execute({ kind: 'holdings', target: address, cursor: 'bad cursor' }), {
+    status: 400,
+  })
+  await assert.rejects(
+    tool.execute({ kind: 'holdings', target: address, cursor: Buffer.from('[]').toString('base64url') }),
+    { status: 400 },
+  )
+})
+
+test('contract summary reports no-code accounts without calling contract source', async (t) => {
+  const methods = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const body = JSON.parse(init.body)
+    methods.push(body.method)
+    if (body.method === 'tools/call') throw Error('unexpected etherscan')
+    if (body.method === 'eth_chainId') return Response.json({ id: 1, result: '0x1' })
+    if (body.method === 'eth_getCode') return Response.json({ id: 1, result: '0x' })
+    throw Error('unexpected')
+  })
+  const v = await lookup({ kind: 'contract', target: address })
+  assert.equal(v.data.contract, null)
+  assert.deepEqual(v.data.account, { type: 'no-code' })
+  assert.equal(v.fields.账户类型, '无字节码')
+  assert.ok(methods.includes('eth_getCode'))
+  assert.ok(!methods.includes('tools/call'))
+})
+
+test('optional eth_getCode timeout warns but still allows primary result caching', async (t) => {
+  const { tool } = installed({
+    requestTimeoutMs: 1000,
+    cacheTtlMs: 10000,
+    cacheMaxEntries: 8,
+    enablePublicNodeFallback: true,
+  })
+  const counts = { tools: 0, rpc: 0 }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const body = JSON.parse(init.body)
+    if (url.includes('publicnode')) {
+      counts.rpc++
+      if (body.method === 'eth_chainId') return Response.json({ id: 1, result: '0x1' })
+      if (body.method === 'eth_getCode') {
+        return new Promise((_, reject) => {
+          const abort = () => reject(init.signal.reason)
+          if (init.signal.aborted) abort()
+          else init.signal.addEventListener('abort', abort, { once: true })
+        })
+      }
+      throw Error('unexpected rpc ' + body.method)
+    }
+    counts.tools++
+    const result = body.params.name === 'get_native_balance' ? '5' : []
+    return Response.json({ id: 1, result: { structuredContent: { data: { ok: true, result } } } })
+  })
+  const args = { kind: 'address', target: address }
+  const first = await tool.execute(args)
+  assert.equal(first.meta.cached, false)
+  assert.equal(first.data.nativeBalance.amount, '0.000000000000000005')
+  assert.ok(first.data.warnings.some((w) => w.method === 'eth_getCode' && w.code === 'timeout'))
+  const before = { ...counts }
+  const second = await tool.execute(args)
+  assert.equal(second.meta.cached, true)
+  assert.deepEqual(counts, before)
+  assert.equal(second.data.nativeBalance.amount, '0.000000000000000005')
+})
+
+test('unpriced holdings and long cursors survive the sidebar route without changing token type', async (t) => {
+  const { post } = installed()
+  const args = { kind: 'holdings', target: address }
+  const params = { id: 7, fiat_value: null, value: '123', a: 'a'.repeat(500), b: 'b'.repeat(500) }
+  const urls = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(new URL(url))
+    return Response.json({ items: [], next_page_params: params })
+  })
+  const first = await post(args)
+  const cursor = first.data.holdings.nextCursor
+  assert.ok(cursor.length > 1024)
+  assert.equal((await post({ ...args, cursor })).error, 502)
+  const query = urls[1].searchParams
+  assert.equal(query.has('fiat_value'), false)
+  assert.equal(query.get('value'), '123')
+  assert.equal(query.get('type'), 'ERC-20')
+  for (const bad of [{ type: 'ERC-721' }, {}, { id: [] }]) {
+    const cursor = Buffer.from(JSON.stringify(bad)).toString('base64url')
+    assert.equal((await post({ ...args, cursor })).error, 400)
+  }
+  assert.equal(urls.length, 2)
 })
